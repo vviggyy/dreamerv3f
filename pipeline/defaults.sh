@@ -102,6 +102,11 @@ MASK_VISUAL_INVERT=True
 MASK_VISUAL_PROB=False
 MASK_RECON_LOSS=True
 BASE_LOGDIR=./logdir/default_masked_25m_2xtrain
+# Training replay buffer location (~8-15 GB/run, read back ONLY to resume
+# training). Default: scratch (purged after 60 days), mirrored per run as
+# $REPLAY_DIR/<run_name>/replay — same tree offload_replay.sh uses. Set
+# REPLAY_DIR="" to keep it in the logdir (old behaviour).
+REPLAY_DIR=${REPLAY_DIR-/gpfs/radev/scratch/levenstein/vv266/replay_offload/dreamerv3f/logdir}
 
 # --- Eval trajectory ---
 EVAL_EPISODES=100

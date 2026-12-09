@@ -48,6 +48,10 @@ DSA_REPORT_LENGTH=$(( DSA_HORIZON + DSA_WARMUP_SLACK ))
 DSA_BATCH_LENGTH=$DSA_REPORT_LENGTH
 OVERLAY_SAVE="${DSA_DIR}/manifold_conditions"
 
+# Replay buffer location (STEP 1 only). Empty -> logdir/replay (old behaviour).
+REPLAY_ARGS=""
+[ -n "${REPLAY_DIR:-}" ] && REPLAY_ARGS=" --replay_dir $REPLAY_DIR"
+
 # Training-length override (STEP 1 only). ENV_STEPS wins; else HALF toggle.
 TRAIN_STEP_ARGS=""
 if [ -n "$ENV_STEPS" ]; then
@@ -297,6 +301,7 @@ manifold_ev_thresh=$MANIFOLD_EV_THRESH
 vital_dynamics_enable=$VITAL_DYNAMICS_ENABLE
 # --- Meta ---
 logdir=$LOGDIR
+replay_dir=${REPLAY_DIR:-<logdir>/replay}
 slurm_job_id=${SLURM_JOB_ID:-none}
 EOF
 echo "Saved hyperparams to ${LOGDIR}/hyperparams.txt"
@@ -315,7 +320,7 @@ elif [ -f "${LOGDIR}/ckpt/latest" ] && [ "${FORCE_TRAIN:-}" != "true" ]; then
 else
     python dreamerv3/main.py \
         --configs $CONFIGS --logdir "$LOGDIR" --seed $TRAIN_SEED \
-        $MODEL_ARGS $TRAIN_ENV_ARGS $TRAIN_STEP_ARGS
+        $MODEL_ARGS $TRAIN_ENV_ARGS $TRAIN_STEP_ARGS $REPLAY_ARGS
     mark_done 1
 fi
 

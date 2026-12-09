@@ -339,8 +339,12 @@ def make_replay(config, folder, mode='train'):
   length = consec * batlen + config.replay_context
   assert config.batch_size * length <= capacity
 
-  # Use scratch_dir for replay if set, otherwise use logdir
-  if config.scratch_dir:
+  # Replay location: replay_dir (replay only) > scratch_dir (replay + logs) >
+  # logdir. Both preserve the run name so different runs don't collide.
+  if config.get('replay_dir', ''):
+    run_name = elements.Path(config.logdir).name
+    base_dir = elements.Path(config.replay_dir) / run_name
+  elif config.scratch_dir:
     # Preserve run name from logdir so different runs don't collide
     run_name = elements.Path(config.logdir).name
     base_dir = elements.Path(config.scratch_dir) / run_name

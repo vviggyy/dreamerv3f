@@ -2,6 +2,7 @@ defaults:
 
   logdir: ~/logdir/{timestamp}
   scratch_dir: ''  # If set, replay buffer goes here instead of logdir (for cluster scratch storage)
+  replay_dir: ''  # If set, ONLY the replay buffer goes to <replay_dir>/<run_name>/replay (metrics/scores/ckpt stay in logdir). Takes precedence over scratch_dir for replay.
   replica: 0
   replicas: 1
   method: name
