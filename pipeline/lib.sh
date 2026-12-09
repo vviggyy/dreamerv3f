@@ -25,11 +25,15 @@ if [ -n "${PIPELINE_DRY_RUN:-}" ]; then
 fi
 
 # --- GPU utilization logging (background; killed on exit) ---
-if [ -z "${PIPELINE_DRY_RUN:-}" ] && command -v nvidia-smi >/dev/null 2>&1; then
+# Only when a GPU is actually visible: CPU nodes (eval phase) have the nvidia-smi
+# binary but no driver. The EXIT trap re-exits with the script's own status so the
+# cleanup can never turn a clean `exit 0` into a failed job (2026-12-09: CPU eval
+# jobs that finished every step were reported FAILED 1:0, cancelling their analysis).
+if [ -z "${PIPELINE_DRY_RUN:-}" ] && nvidia-smi -L >/dev/null 2>&1; then
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv -l 10 \
         > "gpu_usage_${SLURM_JOB_ID:-local}.log" &
     _GPU_LOG_PID=$!
-    trap "kill $_GPU_LOG_PID 2>/dev/null" EXIT
+    trap '_rc=$?; kill $_GPU_LOG_PID 2>/dev/null; exit $_rc' EXIT
 fi
 
 # =====================================================================
@@ -388,6 +392,12 @@ phase_end train
 echo ""; echo "============================================================"
 echo "  STEP 3/13: EVAL TRAJECTORIES"; echo "============================================================"
 if step_done 3; then skip_note 3; else
+    # EVAL_REUSE_TRAJ=true: the rollout already finished (trajectory_meta.json is
+    # written last) but a later part of step 3 died (e.g. plots OOM) -> keep the
+    # saved episodes and redo only the plots, instead of re-rolling the eval.
+    if [ "${EVAL_REUSE_TRAJ:-false}" = true ] && [ -f "$TRAJ_DIR/trajectory_meta.json" ]; then
+        echo "STEP 3: EVAL_REUSE_TRAJ=true -> reusing existing $TRAJ_DIR ($(ls "$TRAJ_DIR"/episode_*.pkl 2>/dev/null | wc -l) episodes); plots only"
+    else
     python dreamerv3/main.py \
         --configs $CONFIGS --logdir "$LOGDIR" --script eval_trajectory \
         --run.from_checkpoint "$CKPT" \
@@ -395,6 +405,7 @@ if step_done 3; then skip_note 3; else
         --eval_trajectory.save_path "$TRAJ_DIR" \
         --eval_trajectory.vitals_only $EVAL_VITALS_ONLY \
         --seed $EVAL_SEED $MODEL_ARGS $EVAL_ENV_ARGS --jax.platform cpu
+    fi
     # Full trajectory/world/activation plots need recorded images+activations, so
     # run them only when RUN_ANALYSIS=true. plot_eval (vitals eval summary) works
     # on any trajectory dir, so it always runs.

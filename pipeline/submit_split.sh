@@ -7,10 +7,13 @@
 #   2. eval      steps 3-3c   CPU only (step 3 runs --jax.platform cpu)
 #   3. analysis  steps 4-12b  GPU
 #
-# Each phase waits for the previous one to SUCCEED (array jobs: task-by-task,
-# via aftercorr, so seed 3's eval starts as soon as seed 3 finishes training —
-# it doesn't wait for the whole array). A failed phase stops that task's chain;
-# fix and resubmit — the stamp files resume from where it stopped.
+# eval waits for train to SUCCEED (array jobs: task-by-task via aftercorr, so
+# seed 3's eval starts as soon as seed 3 finishes training). analysis waits for
+# eval to FINISH, whatever its exit code (afterany, submitted one job per array
+# task so it stays task-by-task): a spurious non-zero eval exit can no longer
+# cancel analysis, and a real eval failure is still caught because the analysis
+# phase refuses to start without the step-3 stamp. Fix and resubmit a failed
+# phase — the stamp files resume from where it stopped.
 #
 # Usage:
 #   bash pipeline/submit_split.sh run_0All_cowmobsweep_A_seeds.sh            # uses the wrapper's --array
@@ -42,6 +45,25 @@ IS_ARRAY=false
 ARRAY_OPT=(); [ -n "$ARRAY" ] && ARRAY_OPT=(--array="$ARRAY")
 DEP_KIND=afterok; [ "$IS_ARRAY" = true ] && DEP_KIND=aftercorr
 
+# Task ids of the array (for per-task afterany): "0-8%3" -> 0 1 ... 8
+expand_array() {
+    local spec="${1%%%*}" part out=()
+    IFS=',' read -ra parts <<< "$spec"
+    for part in "${parts[@]}"; do
+        if [[ "$part" == *-* ]]; then out+=($(seq "${part%-*}" "${part#*-}"))
+        else out+=("$part"); fi
+    done
+    echo "${out[@]}"
+}
+ARRAY_SPEC="${ARRAY:-$(grep -m1 -oP '^#SBATCH --array=\K\S+' "$WRAPPER" || true)}"
+
+submit() {  # submit [label] sbatch-args...  -> sets $jid
+    local label="$1"; shift
+    local cmd=(sbatch --parsable "$@" "$WRAPPER")
+    if [ -n "${SUBMIT_DRY_RUN:-}" ]; then echo "${cmd[*]}"; jid="DRYRUN_${label}"
+    else jid=$("${cmd[@]}"); jid="${jid%%;*}"; echo "${label}: job ${jid}"; fi
+}
+
 prev="${AFTER_JOB:-}"   # AFTER_JOB=<jobid>: chain the first phase onto an existing job
 for phase in $PHASES; do
     case "$phase" in
@@ -49,14 +71,19 @@ for phase in $PHASES; do
         eval)           REQ=("${EVAL_REQ[@]}") ;;
         *) echo "unknown phase: $phase"; exit 2 ;;
     esac
-    DEP=(); [ -n "$prev" ] && DEP=(--dependency="${DEP_KIND}:${prev}")
-    cmd=(sbatch --parsable "${ARRAY_OPT[@]}" "${REQ[@]}" "${DEP[@]}"
-         --job-name="${NAME}_${phase}"
-         --export="ALL,PIPELINE_PHASE=${phase}" "$WRAPPER")
-    if [ -n "${SUBMIT_DRY_RUN:-}" ]; then
-        echo "${cmd[*]}"; prev="DRYRUN_${phase}"
-    else
-        prev=$("${cmd[@]}"); prev="${prev%%;*}"
-        echo "${phase}: job ${prev}${DEP:+  (after ${DEP[0]#--dependency=})}"
+    COMMON=("${REQ[@]}" --job-name="${NAME}_${phase}" --export="ALL,PIPELINE_PHASE=${phase}")
+    if [ "$phase" = analysis ] && [ "$IS_ARRAY" = true ] && [ -n "$prev" ]; then
+        # one job per task, each waiting (afterany) on the same task of $prev
+        ids=()
+        for t in $(expand_array "$ARRAY_SPEC"); do
+            submit "analysis[$t]" --array="$t" "${COMMON[@]}" --dependency="afterany:${prev}_${t}"
+            ids+=("$jid")
+        done
+        prev="${ids[*]}"
+        continue
     fi
+    DEP=(); [ -n "$prev" ] && DEP=(--dependency="${DEP_KIND}:${prev}")
+    submit "$phase" "${ARRAY_OPT[@]}" "${COMMON[@]}" "${DEP[@]}"
+    [ -n "$prev" ] && echo "   (after ${DEP_KIND}:${prev})"
+    prev="$jid"
 done
