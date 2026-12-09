@@ -56,6 +56,7 @@ def eval_trajectory(make_agent, make_env, make_logger, args):
   save_path = elements.Path(et_config.save_path or str(logdir / 'trajectories'))
   save_path.mkdir()
   num_episodes = et_config.num_episodes
+  save_combined = bool(getattr(et_config, 'save_combined', False))
 
   print(f'Will record {num_episodes} episodes to {save_path}')
 
@@ -183,7 +184,22 @@ def eval_trajectory(make_agent, make_env, make_logger, args):
       else:
         print(f"  Achievements: none")
 
-      completed_episodes.append(ep_result)
+      # Keep the full episode (activations/images) in RAM only when the combined
+      # all_episodes.pkl is requested. Otherwise each episode is already on disk
+      # as episode_NNN.pkl, so retain just a light summary: holding every full
+      # episode made peak RSS scale with the whole eval set and OOM'd long-episode
+      # runs (e.g. ~89 GB of eval data > 100 GB job limit).
+      if save_combined:
+        completed_episodes.append(ep_result)
+      else:
+        light = {k: ep_result[k] for k in (
+            'episode', 'length', 'total_reward', 'final_achievements',
+            'layer_names')}
+        light['_shapes'] = {
+            k: tuple(ep_result[k].shape[1:]) for k in ep_result
+            if (k.startswith('act/') or k in ('deter', 'stoch'))
+            and hasattr(ep_result[k], 'shape')}
+        completed_episodes.append(light)
 
       # Save intermediate results
       if ep_num <= num_episodes:
@@ -252,8 +268,7 @@ def eval_trajectory(make_agent, make_env, make_logger, args):
     # Validate episodes before saving
     valid_episodes = []
     for i, ep in enumerate(completed_episodes):
-      pp = ep.get('player_pos')
-      if pp is None or len(pp) == 0:
+      if not ep.get('length'):  # length == len(player_pos)
         print(f"WARNING: Episode {ep.get('episode', i)} has empty player_pos, skipping.")
         continue
       valid_episodes.append(ep)
@@ -279,7 +294,7 @@ def eval_trajectory(make_agent, make_env, make_logger, args):
     # are absent. It is therefore redundant storage + an OOM risk, so it is written
     # only when explicitly requested (eval_trajectory.save_combined=True). The
     # lightweight metadata sidecar below is ALWAYS written.
-    if getattr(et_config, 'save_combined', False):
+    if save_combined:
       with open(str(all_file), 'wb') as f:
         pickle.dump(save_data, f)
       print(f"\nSaved {len(valid_episodes)} episodes to {all_file}{tag}")
@@ -395,14 +410,17 @@ def eval_trajectory(make_agent, make_env, make_logger, args):
 
   if completed_episodes:
     ep0 = completed_episodes[0]
+    shapes = ep0.get('_shapes') or {
+        k: tuple(v.shape[1:]) for k, v in ep0.items()
+        if (k.startswith('act/') or k in ('deter', 'stoch'))
+        and hasattr(v, 'shape')}
     if ep0.get('layer_names'):
       print(f"\nPer-layer activations recorded: {ep0['layer_names']}")
       for ln in ep0['layer_names']:
-        arr = ep0[f'act/{ln}']
-        print(f"  act/{ln}: {arr.shape[1:]}")
-    elif 'deter' in ep0:
-      print(f"\nDeter shape per step: {ep0['deter'].shape[1:]}")
-      print(f"Stoch shape per step: {ep0['stoch'].shape[1:]}")
+        print(f"  act/{ln}: {shapes.get(f'act/{ln}')}")
+    elif 'deter' in shapes:
+      print(f"\nDeter shape per step: {shapes['deter']}")
+      print(f"Stoch shape per step: {shapes.get('stoch')}")
     else:
       print("\nNote: World model activations not recorded (enable replay_context)")
 
