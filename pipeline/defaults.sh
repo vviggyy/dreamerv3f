@@ -107,6 +107,9 @@ BASE_LOGDIR=./logdir/default_masked_25m_2xtrain
 # $REPLAY_DIR/<run_name>/replay — same tree offload_replay.sh uses. Set
 # REPLAY_DIR="" to keep it in the logdir (old behaviour).
 REPLAY_DIR=${REPLAY_DIR-/gpfs/radev/scratch/levenstein/vv266/replay_offload/dreamerv3f/logdir}
+# Training logger outputs. jsonl only: scope (~0.4 GB/run) is read by nothing
+# in the pipeline. TRAIN_LOGGER_OUTPUTS="" keeps the config default (jsonl+scope).
+TRAIN_LOGGER_OUTPUTS=${TRAIN_LOGGER_OUTPUTS-jsonl}
 
 # --- Eval trajectory ---
 EVAL_EPISODES=100

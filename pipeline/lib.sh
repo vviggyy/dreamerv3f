@@ -9,6 +9,9 @@
 # Submit-time overrides (env vars; pass via sbatch --export):
 #   FORCE_FROM=N      redo steps >= N        FORCE_FROM=all  redo every step
 #   FORCE_STEP="3 7"  redo only these steps  FORCE_TRAIN=true retrain even if ckpt exists
+#   PIPELINE_PHASE=all|train|eval|analysis   run one phase and exit (default all):
+#     train=steps 1-2 (GPU)  eval=3,3b,3c (CPU-only)  analysis=4..12b (GPU).
+#     pipeline/submit_split.sh chains the three as dependent jobs.
 # =====================================================================
 
 set -e
@@ -51,6 +54,9 @@ OVERLAY_SAVE="${DSA_DIR}/manifold_conditions"
 # Replay buffer location (STEP 1 only). Empty -> logdir/replay (old behaviour).
 REPLAY_ARGS=""
 [ -n "${REPLAY_DIR:-}" ] && REPLAY_ARGS=" --replay_dir $REPLAY_DIR"
+# Training logger outputs (STEP 1 only). jsonl = metrics/scores.jsonl (read by
+# plot_training); scope (~0.4 GB/run) is read by nothing in the pipeline.
+[ -n "${TRAIN_LOGGER_OUTPUTS:-}" ] && REPLAY_ARGS+=" --logger.outputs $TRAIN_LOGGER_OUTPUTS"
 
 # Training-length override (STEP 1 only). ENV_STEPS wins; else HALF toggle.
 TRAIN_STEP_ARGS=""
@@ -97,6 +103,26 @@ if [ -n "${FORCE_STEP:-}" ]; then
     for _n in ${FORCE_STEP}; do rm -f "${STAMP_DIR}/step${_n}.done"; done
     echo "  [status] FORCE_STEP='${FORCE_STEP}' -> cleared those step markers"
 fi
+
+# --- Phase split (PIPELINE_PHASE): lets training hold a GPU only while it
+# trains, the CPU-only eval (step 3: --jax.platform cpu) run on a CPU node, and
+# the GPU analysis run after. Earlier phases' steps are skipped via their stamps;
+# a later phase refuses to start if its prerequisite never completed (so a
+# CPU job can never fall through into training). ---
+PIPELINE_PHASE="${PIPELINE_PHASE:-all}"
+case "$PIPELINE_PHASE" in all|train|eval|analysis) ;; *)
+    echo "ERROR: PIPELINE_PHASE='$PIPELINE_PHASE' (want all|train|eval|analysis)"; exit 2 ;; esac
+if [ -z "${PIPELINE_DRY_RUN:-}" ]; then
+    if [ "$PIPELINE_PHASE" = eval ] && ! step_done 1; then
+        echo "ERROR: PIPELINE_PHASE=eval but step 1 (training) is not done"; exit 1; fi
+    if [ "$PIPELINE_PHASE" = analysis ] && ! step_done 3; then
+        echo "ERROR: PIPELINE_PHASE=analysis but step 3 (eval) is not done"; exit 1; fi
+fi
+echo "  [status] PIPELINE_PHASE=$PIPELINE_PHASE"
+phase_end() {  # exit cleanly once the requested phase's last step has run
+    if [ "$PIPELINE_PHASE" = "$1" ]; then
+        echo ""; echo "  [status] PIPELINE_PHASE=$1 complete -> exiting"; exit 0; fi
+}
 
 # =====================================================================
 # BUILD TRAIN/EVAL ARGS (full set, always — knobs at stock values are no-ops)
@@ -302,6 +328,8 @@ vital_dynamics_enable=$VITAL_DYNAMICS_ENABLE
 # --- Meta ---
 logdir=$LOGDIR
 replay_dir=${REPLAY_DIR:-<logdir>/replay}
+train_logger_outputs=${TRAIN_LOGGER_OUTPUTS:-<config default>}
+pipeline_phase=$PIPELINE_PHASE
 slurm_job_id=${SLURM_JOB_ID:-none}
 EOF
 echo "Saved hyperparams to ${LOGDIR}/hyperparams.txt"
@@ -351,6 +379,8 @@ if step_done 2; then skip_note 2; else
         --logdir "$LOGDIR" --save "${LOGDIR}/plots/" --smooth 50 $PRESENTABLE_ARG
     mark_done 2
 fi
+
+phase_end train
 
 # =====================================================================
 # STEP 3: EVAL TRAJECTORIES + PLOTS
@@ -413,6 +443,8 @@ if step_done 3c; then skip_note 3c; else
     MPLBACKEND=Agg python dreamerv3/decode_position.py $OCC_ARGS
     mark_done 3c
 fi
+
+phase_end eval
 
 # =====================================================================
 # STEP 4: LAYER DECODING
