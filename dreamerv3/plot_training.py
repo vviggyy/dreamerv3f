@@ -333,10 +333,22 @@ def _spread_labels(ys, min_gap, lo, hi):
     return out
 
 
-def plot_achievement_rates_tiered(ax, records, smooth_window):
+def plot_achievement_rates_tiered(ax, records, smooth_window, poster=False):
     """Per-achievement unlock rate, colored by Crafter tech-tree tier, with each
     line directly labeled at its right end (no legend clutter, no emojis). Line
-    style cycles within a tier so same-color lines stay distinguishable."""
+    style cycles within a tier so same-color lines stay distinguishable.
+
+    poster=True applies Tier-2 poster typography: larger title/label/inline-label
+    fonts, a wider label gap to match, heavier strokes, endpoint-only ticks, and
+    no grid (typography + axes only; colors/content untouched)."""
+    # Tier-2 vs Tier-1 typography knobs (see plot_presentable poster scale).
+    title_fs = 28 if poster else 13
+    ylabel_fs = 24 if poster else 11
+    label_fs = 12 if poster else 6.5
+    legend_fs = 16 if poster else 6.5
+    legend_title_fs = 17 if poster else 7
+    line_lw = 2.2 if poster else 1.3
+    gap_frac = 0.045 if poster else 0.030
     ach_pattern = re.compile(r'^epstats/log/achievement_(.+)/avg$')
     keys = {k for r in records for k in r if ach_pattern.match(k)}
     if not keys:
@@ -373,7 +385,7 @@ def plot_achievement_rates_tiered(ax, records, smooth_window):
         color = tier_color.get(tier, '#888888')
         # Solid lines throughout; the inline labels carry identity, so within-tier
         # style variation is unnecessary.
-        ax.plot(sx, sy, color=color, lw=1.3)
+        ax.plot(sx, sy, color=color, lw=line_lw)
         labels.append([sy[-1], name.replace('_', ' '), color])
         xmax = max(xmax, sx[-1])
 
@@ -381,24 +393,36 @@ def plot_achievement_rates_tiered(ax, records, smooth_window):
     xmin = ax.get_xlim()[0]
     ax.set_xlim(xmin, xmax + 0.30 * (xmax - xmin))
     lo, hi = ax.get_ylim()
-    gap = 0.030 * (hi - lo)
+    gap = gap_frac * (hi - lo)
     new_ys = _spread_labels([l[0] for l in labels], gap, lo, hi)
     for (y0, name, color), y in zip(labels, new_ys):
         ax.plot([xmax, xmax + 0.02 * (xmax - xmin)], [y0, y],  # tiny leader
                 color=color, lw=0.5, alpha=0.6)
         ax.text(xmax + 0.03 * (xmax - xmin), y, name, color=color,
-                fontsize=6.5, va='center', ha='left')
+                fontsize=label_fs, va='center', ha='left')
 
     # Compact tier legend (color = tier), not per-achievement.
     from matplotlib.lines import Line2D
     handles = [Line2D([0], [0], color=tier_color[t], lw=2.2,
                       label=f'T{t}: {TIER_LABELS.get(t, "")}')
                for t in range(max_tier + 1)]
-    ax.legend(handles=handles, fontsize=6.5, framealpha=0.85,
-              loc='upper left', title='tier', title_fontsize=7)
-    ax.set_ylabel('Avg unlocks / episode', fontsize=11)
-    ax.set_title('Per-Achievement Unlock Rate by Tier', fontsize=13)
+    ax.legend(handles=handles, fontsize=legend_fs, framealpha=0.85,
+              loc='upper left', title='tier', title_fontsize=legend_title_fs)
+    ax.set_ylabel('Avg unlocks / episode', fontsize=ylabel_fs)
+    ax.set_title('Per-Achievement Unlock Rate by Tier', fontsize=title_fs)
     style_ax(ax)
+    if poster:
+        # Tier-2 axes: endpoint-only ticks, no grid, bold xlabel to match.
+        # Clamp endpoints to clean values (ignore the autoscale margin, which
+        # otherwise prints e.g. -47773 steps / 13.92 unlocks).
+        ax.grid(False)
+        ax.set_xlabel('Environment steps', fontsize=ylabel_fs)
+        ax.tick_params(labelsize=max(14, label_fs + 6))
+        y_top = float(np.ceil(hi))
+        ax.set_ylim(0, y_top)
+        ax.set_xlim(0, xmax + 0.30 * (xmax - 0))
+        ax.set_xticks([0, xmax])
+        ax.set_yticks([0, y_top])
     return ax
 
 
