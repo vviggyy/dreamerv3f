@@ -155,10 +155,10 @@ DSA_CLEANUP_DUMPS=true
 # pinned to the checkpoint step 3 actually used) + TRAJECTORIES_DELETED.txt.
 # Regenerating = CPU-only, ~35-100 min/net (`sbatch $TRAJ_DIR/REGENERATE.sh`, or
 # FORCE_STEP=3 through the pipeline). DEFAULT OFF; sweep/behavior wrappers opt in.
-# Never deletes a protected net: basename(LOGDIR) in KEEP_TRAJ_RUNS, or a
+# Never deletes a protected net (poster A + cowmob A/B/C-inf): basename(LOGDIR) in KEEP_TRAJ_RUNS, or a
 # `.keep_trajectories` file in LOGDIR (touch it to protect any other net).
 DELETE_TRAJECTORIES="${DELETE_TRAJECTORIES:-false}"
-KEEP_TRAJ_RUNS="${KEEP_TRAJ_RUNS:-masked_k5_invert_reg_wrld45 masked_reg_worlds_test_50 masked_reg_worlds_test_104}"
+KEEP_TRAJ_RUNS="${KEEP_TRAJ_RUNS:-masked_k5_invert_reg_wrld45 default_masked_25m_cowmobsweep_cow2p0x_mob0p5x default_masked_25m_cowmob_cow2p0x_mob0p5x_wrld50 default_masked_25m_cowmob_cow2p0x_mob0p5x_multiworld}"
 
 # --- Per-condition manifold (step 11) ---
 PERCOND_MANIFOLD=true
