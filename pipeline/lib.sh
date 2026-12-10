@@ -29,7 +29,8 @@ fi
 # binary but no driver. The EXIT trap re-exits with the script's own status so the
 # cleanup can never turn a clean `exit 0` into a failed job (2026-12-09: CPU eval
 # jobs that finished every step were reported FAILED 1:0, cancelling their analysis).
-if [ -z "${PIPELINE_DRY_RUN:-}" ] && nvidia-smi -L >/dev/null 2>&1; then
+# GPU_LOG_DISABLE=1: set by pipeline/train_packed.sh, which runs one logger per packed job.
+if [ -z "${PIPELINE_DRY_RUN:-}" ] && [ -z "${GPU_LOG_DISABLE:-}" ] && nvidia-smi -L >/dev/null 2>&1; then
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv -l 10 \
         > "gpu_usage_${SLURM_JOB_ID:-local}.log" &
     _GPU_LOG_PID=$!

@@ -28,6 +28,18 @@
 #   EVAL_REQ  default: --partition=day --qos=normal --gres=none --cpus-per-task=8 --time=24:00:00 (day max 24h)
 #   SUBMIT_DRY_RUN=1  print the sbatch commands instead of submitting
 #   AFTER_JOB=<id>    make the first listed phase wait on an already-submitted job
+#
+# GPU packing (train phase only; OFF by default):
+#   PACK=N            train N array tasks concurrently on ONE GPU under NVIDIA MPS
+#                     (pipeline/train_packed.sh). Tasks are grouped in array order,
+#                     one packed job per group; each task's eval then waits on its
+#                     own group job (afterany; eval checks the step-1 stamp itself).
+#                     Measured on H100: N=2 -> 1.35x, N=3 -> 1.53x total throughput,
+#                     but each net trains ~1.5x / ~2x SLOWER (~18 h / ~24 h). Only
+#                     worth it when nets outnumber free GPUs. N=3 is the max (GPU mem).
+#   PACK_CPUS_PER_RUN (4)  PACK_MEM_PER_RUN in GB (64; training peaks ~36 GB RSS)
+#   PACK_TIME         default (12*N+6)h, e.g. 42:00:00 for N=3
+#   e.g. PACK=3 bash pipeline/submit_split.sh run_0All_bigsweep.sh 0-23
 # =====================================================================
 set -euo pipefail
 
@@ -43,9 +55,16 @@ NAME="$(grep -m1 -oP '^#SBATCH --job-name=\K\S+' "$WRAPPER" || basename "$WRAPPE
 IS_ARRAY=false
 { [ -n "$ARRAY" ] || grep -q '^#SBATCH --array=' "$WRAPPER"; } && IS_ARRAY=true
 ARRAY_OPT=(); [ -n "$ARRAY" ] && ARRAY_OPT=(--array="$ARRAY")
-DEP_KIND=afterok; [ "$IS_ARRAY" = true ] && DEP_KIND=aftercorr
 
-# Task ids of the array (for per-task afterany): "0-8%3" -> 0 1 ... 8
+PACK="${PACK:-1}"
+PACK_CPUS_PER_RUN="${PACK_CPUS_PER_RUN:-4}"
+PACK_MEM_PER_RUN="${PACK_MEM_PER_RUN:-64}"
+[[ "$PACK" =~ ^[1-9][0-9]*$ ]] || { echo "PACK must be a positive integer"; exit 2; }
+[ "$PACK" -gt 3 ] && echo "WARNING: PACK=$PACK > 3 — at 25m size 3 runs already use ~75/80 GB of an H100"
+if [ "$PACK" -gt 1 ] && [ "$IS_ARRAY" != true ]; then
+    echo "PACK>1 needs an array wrapper (it packs array tasks)"; exit 2; fi
+
+# Task ids of the array: "0-8%3" -> 0 1 ... 8
 expand_array() {
     local spec="${1%%%*}" part out=()
     IFS=',' read -ra parts <<< "$spec"
@@ -56,15 +75,27 @@ expand_array() {
     echo "${out[@]}"
 }
 ARRAY_SPEC="${ARRAY:-$(grep -m1 -oP '^#SBATCH --array=\K\S+' "$WRAPPER" || true)}"
+TASKS=(); [ "$IS_ARRAY" = true ] && TASKS=($(expand_array "$ARRAY_SPEC"))
 
-submit() {  # submit [label] sbatch-args...  -> sets $jid
-    local label="$1"; shift
-    local cmd=(sbatch --parsable "$@" "$WRAPPER")
+submit() {  # submit <label> <script+args as one string> sbatch-opts...  -> sets $jid
+    local label="$1" script="$2"; shift 2
+    local cmd=(sbatch --parsable "$@" $script)
     if [ -n "${SUBMIT_DRY_RUN:-}" ]; then echo "${cmd[*]}"; jid="DRYRUN_${label}"
     else jid=$("${cmd[@]}"); jid="${jid%%;*}"; echo "${label}: job ${jid}"; fi
 }
 
-prev="${AFTER_JOB:-}"   # AFTER_JOB=<jobid>: chain the first phase onto an existing job
+# Dependency state between phases (array wrappers):
+#   ARR_PREV        previous phase was ONE array job -> aftercorr / <id>_<task>
+#   TASK_PREV[t]    previous phase was one job per task (or per packed group)
+ARR_PREV=""; declare -A TASK_PREV=()
+PREV="${AFTER_JOB:-}"            # non-array chain
+[ "$IS_ARRAY" = true ] && ARR_PREV="${AFTER_JOB:-}"
+
+task_dep() {  # dependency job id for task $1 from the previous phase ("" if none)
+    if [ -n "${TASK_PREV[$1]:-}" ]; then echo "${TASK_PREV[$1]}"
+    elif [ -n "$ARR_PREV" ]; then echo "${ARR_PREV}_$1"; fi
+}
+
 for phase in $PHASES; do
     case "$phase" in
         train|analysis) REQ=("${GPU_REQ[@]}") ;;
@@ -72,18 +103,50 @@ for phase in $PHASES; do
         *) echo "unknown phase: $phase"; exit 2 ;;
     esac
     COMMON=("${REQ[@]}" --job-name="${NAME}_${phase}" --export="ALL,PIPELINE_PHASE=${phase}")
-    if [ "$phase" = analysis ] && [ "$IS_ARRAY" = true ] && [ -n "$prev" ]; then
-        # one job per task, each waiting (afterany) on the same task of $prev
-        ids=()
-        for t in $(expand_array "$ARRAY_SPEC"); do
-            submit "analysis[$t]" --array="$t" "${COMMON[@]}" --dependency="afterany:${prev}_${t}"
-            ids+=("$jid")
-        done
-        prev="${ids[*]}"
-        continue
+
+    # ---------- single (non-array) wrapper: simple chain
+    if [ "$IS_ARRAY" != true ]; then
+        DEP=(); if [ -n "$PREV" ]; then
+            kind=afterok; [ "$phase" = analysis ] && kind=afterany
+            DEP=(--dependency="${kind}:${PREV}"); fi
+        submit "$phase" "$WRAPPER" "${COMMON[@]}" "${DEP[@]}"
+        PREV="$jid"; continue
     fi
-    DEP=(); [ -n "$prev" ] && DEP=(--dependency="${DEP_KIND}:${prev}")
-    submit "$phase" "${ARRAY_OPT[@]}" "${COMMON[@]}" "${DEP[@]}"
-    [ -n "$prev" ] && echo "   (after ${DEP_KIND}:${prev})"
-    prev="$jid"
+
+    # ---------- packed training: one job per group of PACK tasks
+    if [ "$phase" = train ] && [ "$PACK" -gt 1 ]; then
+        declare -A NEW=()
+        for ((g=0; g<${#TASKS[@]}; g+=PACK)); do
+            grp=("${TASKS[@]:g:PACK}"); k=${#grp[@]}
+            DEP=(); [ -n "$ARR_PREV" ] && DEP=(--dependency="afterany:${ARR_PREV}")
+            submit "train[pack ${grp[*]}]" "pipeline/train_packed.sh $WRAPPER ${grp[*]}" \
+                "${REQ[@]}" --job-name="${NAME}_train_pack" \
+                --output="logs/${NAME}_train_pack_%j.out" --error="logs/${NAME}_train_pack_%j.out" \
+                --cpus-per-task=$((PACK_CPUS_PER_RUN * k)) --mem=$((PACK_MEM_PER_RUN * k))G \
+                --time="${PACK_TIME:-$((12 * k + 6)):00:00}" --requeue --export=ALL "${DEP[@]}"
+            for t in "${grp[@]}"; do NEW[$t]="$jid"; done
+        done
+        ARR_PREV=""; TASK_PREV=(); for t in "${!NEW[@]}"; do TASK_PREV[$t]="${NEW[$t]}"; done
+        unset NEW; continue
+    fi
+
+    # ---------- per-task jobs: analysis always (afterany on its own task), and
+    #            eval when the previous phase was per-task (e.g. packed training)
+    if [ "$phase" = analysis ] || { [ "$phase" = eval ] && [ ${#TASK_PREV[@]} -gt 0 ]; }; then
+        if [ -n "$ARR_PREV" ] || [ ${#TASK_PREV[@]} -gt 0 ]; then
+            declare -A NEW=()
+            for t in "${TASKS[@]}"; do
+                d=$(task_dep "$t"); DEP=(); [ -n "$d" ] && DEP=(--dependency="afterany:${d}")
+                submit "${phase}[$t]" "$WRAPPER" --array="$t" "${COMMON[@]}" "${DEP[@]}"
+                NEW[$t]="$jid"
+            done
+            ARR_PREV=""; TASK_PREV=(); for t in "${!NEW[@]}"; do TASK_PREV[$t]="${NEW[$t]}"; done
+            unset NEW; continue
+        fi
+    fi
+
+    # ---------- one array job (train unpacked; eval after an array train; or no deps)
+    DEP=(); [ -n "$ARR_PREV" ] && DEP=(--dependency="aftercorr:${ARR_PREV}")
+    submit "$phase" "$WRAPPER" "${ARRAY_OPT[@]}" "${COMMON[@]}" "${DEP[@]}"
+    ARR_PREV="$jid"; TASK_PREV=()
 done
