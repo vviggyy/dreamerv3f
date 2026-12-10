@@ -96,6 +96,27 @@ skip_note() {
     echo "[$(date -Is)] step $1 SKIP" >> "${STAMP_DIR}/history.log"
 }
 
+# --- Trajectory-lifecycle helpers (step 13b) ---
+_traj_present() { compgen -G "$TRAJ_DIR/episode_*.pkl" >/dev/null; }
+_traj_protected() {  # A/B/C-inf/poster nets (KEEP_TRAJ_RUNS) or a .keep_trajectories file
+    [ -f "$LOGDIR/.keep_trajectories" ] && return 0
+    local _b; _b="$(basename "$LOGDIR")"
+    for _r in $KEEP_TRAJ_RUNS; do [ "$_r" = "$_b" ] && return 0; done
+    return 1
+}
+# True iff every step that READS $TRAJ_DIR is done or disabled under the current
+# toggles (same gates as the steps themselves). Steps 6/8/10 don't read it.
+_traj_consumers_done() {
+    step_done 3 && step_done 3c || return 1
+    { step_done 3b || [ "$VITAL_DYNAMICS_ENABLE" != "true" ]; } || return 1
+    [ "$RUN_ANALYSIS" != "true" ] && return 0
+    for _s in 4 5 7 9; do step_done $_s || return 1; done
+    { step_done 4b || [ "$SLIM_ACTIVATIONS" != "true" ]; } || return 1
+    { step_done 11 || [ "$PERCOND_MANIFOLD" != "true" ] || [ "$DSA_SAVE_ACTIVATIONS" != "True" ]; } || return 1
+    { step_done 12 || [ "$OVERLAY_MANIFOLD" != "true" ] || [ "$DSA_SAVE_ACTIVATIONS" != "True" ]; } || return 1
+    return 0
+}
+
 # Apply FORCE overrides up front by removing the relevant markers.
 if [ "${FORCE_FROM:-}" = "all" ]; then
     rm -f "${STAMP_DIR}"/step*.done
@@ -316,6 +337,8 @@ dsa_warmup_slack=$DSA_WARMUP_SLACK
 dsa_noise_mode=$DSA_NOISE_MODE
 dsa_save_activations=$DSA_SAVE_ACTIVATIONS
 dsa_cleanup_dumps=$DSA_CLEANUP_DUMPS
+delete_trajectories=$DELETE_TRAJECTORIES
+keep_traj_runs=$KEEP_TRAJ_RUNS
 # --- Tuning ---
 tuning_njobs=$TUNING_NJOBS
 tuning_max_episodes=$TUNING_MAX_EPISODES
@@ -396,7 +419,10 @@ if step_done 3; then skip_note 3; else
     # EVAL_REUSE_TRAJ=true: the rollout already finished (trajectory_meta.json is
     # written last) but a later part of step 3 died (e.g. plots OOM) -> keep the
     # saved episodes and redo only the plots, instead of re-rolling the eval.
-    if [ "${EVAL_REUSE_TRAJ:-false}" = true ] && [ -f "$TRAJ_DIR/trajectory_meta.json" ]; then
+    # (Requires episodes on disk too: after step 13b deleted them only the sidecar
+    # remains, and "reusing" that would feed the plots zero episodes.)
+    if [ "${EVAL_REUSE_TRAJ:-false}" = true ] && [ -f "$TRAJ_DIR/trajectory_meta.json" ] \
+            && _traj_present; then
         echo "STEP 3: EVAL_REUSE_TRAJ=true -> reusing existing $TRAJ_DIR ($(ls "$TRAJ_DIR"/episode_*.pkl 2>/dev/null | wc -l) episodes); plots only"
     else
     python dreamerv3/main.py \
@@ -406,6 +432,12 @@ if step_done 3; then skip_note 3; else
         --eval_trajectory.save_path "$TRAJ_DIR" \
         --eval_trajectory.vitals_only $EVAL_VITALS_ONLY \
         --seed $EVAL_SEED $MODEL_ARGS $EVAL_ENV_ARGS --jax.platform cpu
+    # Record the exact checkpoint this rollout used: ckpt/latest moves if training
+    # is ever extended, and step 13b's REGENERATE.sh must pin THIS one.
+    if [ -z "${PIPELINE_DRY_RUN:-}" ]; then
+        echo "$CKPT" > "$TRAJ_DIR/eval_ckpt.txt"
+        rm -f "$TRAJ_DIR/TRAJECTORIES_DELETED.txt"   # regenerated -> no longer deleted
+    fi
     fi
     # Full trajectory/world/activation plots need recorded images+activations, so
     # run them only when RUN_ANALYSIS=true. plot_eval (vitals eval summary) works
@@ -457,6 +489,16 @@ if step_done 3c; then skip_note 3c; else
 fi
 
 phase_end eval
+
+# Trajectories deleted by step 13b but an analysis step that reads them is not
+# done (e.g. FORCE_FROM=4 / FORCE_STEP=7 after cleanup): fail loudly up front
+# instead of letting each step crash on an empty dir.
+if [ -z "${PIPELINE_DRY_RUN:-}" ] && [ -f "$TRAJ_DIR/TRAJECTORIES_DELETED.txt" ] \
+        && ! _traj_present && ! _traj_consumers_done; then
+    echo "ERROR: $TRAJ_DIR was deleted by step 13b, but a step that reads it still needs to run."
+    echo "       Regenerate first: FORCE_STEP=3 (through the pipeline) or sbatch $TRAJ_DIR/REGENERATE.sh"
+    exit 1
+fi
 
 # =====================================================================
 # STEP 4: LAYER DECODING
@@ -725,6 +767,79 @@ if [ "$DSA_CLEANUP_DUMPS" = "true" ] && [ "$DSA_SAVE_ACTIVATIONS" = "True" ]; th
         echo "  [cleanup] freed ~${_freed} MB of DSA deter dumps (DSA_CLEANUP_DUMPS=false to keep)"
     else
         echo "  [cleanup] DSA dumps kept (steps 11/12 not both complete yet)"
+    fi
+fi
+
+# =====================================================================
+# STEP 13b: DELETE EVAL TRAJECTORIES (episode_*.pkl, tens of GB/net)
+# Only after EVERY step that reads $TRAJ_DIR is done/disabled, never for a
+# protected net (KEEP_TRAJ_RUNS / .keep_trajectories), and only if the checkpoint
+# needed to regenerate them still exists. Keeps the small sidecars and writes
+# REGENERATE.sh (exact step-3 command, pinned ckpt; `sbatch` it on a CPU node)
+# + TRAJECTORIES_DELETED.txt (provenance). Gated by DELETE_TRAJECTORIES.
+# =====================================================================
+echo ""; echo "============================================================"
+echo "  STEP 13b/13: DELETE EVAL TRAJECTORIES"; echo "============================================================"
+if [ "$DELETE_TRAJECTORIES" != "true" ]; then
+    echo "  [status] STEP 13b SKIPPED (DELETE_TRAJECTORIES != true)"
+elif _traj_protected; then
+    echo "  [status] STEP 13b SKIPPED ($(basename "$LOGDIR") is protected: KEEP_TRAJ_RUNS or .keep_trajectories)"
+elif ! _traj_present; then
+    echo "  [status] STEP 13b: nothing to delete (no episode_*.pkl in $TRAJ_DIR)"
+elif ! _traj_consumers_done; then
+    echo "  [status] STEP 13b: trajectories KEPT (a step that reads them is not done yet)"
+else
+    # Checkpoint step 3 used (eval_ckpt.txt); older runs predate the record, so
+    # fall back to the current ckpt and say so in the provenance file.
+    # (`|| true`: lib.sh runs under set -e, and pre-existing runs have no eval_ckpt.txt.)
+    _ECKPT="$(cat "$TRAJ_DIR/eval_ckpt.txt" 2>/dev/null || true)"; _ECKPT_NOTE="recorded by step 3"
+    [ -z "$_ECKPT" ] && { _ECKPT="$CKPT"; _ECKPT_NOTE="NOT recorded (step 3 predates eval_ckpt.txt) -> ckpt/latest at deletion time"; }
+    if [ ! -d "$_ECKPT" ] || [ ! -f "$LOGDIR/config.yaml" ]; then
+        echo "  [status] STEP 13b: trajectories KEPT — checkpoint ($_ECKPT) or config.yaml missing, could not regenerate"
+    elif [ -n "${PIPELINE_DRY_RUN:-}" ]; then
+        echo "  [dry-run] would write $TRAJ_DIR/REGENERATE.sh (ckpt $_ECKPT) and delete $(ls "$TRAJ_DIR"/episode_*.pkl | wc -l) episode pkls"
+    else
+        _REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+        _PY="$(command -v python)"
+        cat > "$TRAJ_DIR/REGENERATE.sh" <<EOF
+#!/bin/bash
+#SBATCH --job-name=regen_traj_$(basename "$LOGDIR")
+#SBATCH --partition=day
+#SBATCH --qos=normal
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=64G
+#SBATCH --time=24:00:00
+#SBATCH --output=${_REPO}/logs/regen_traj_%j.out
+# Regenerates the eval trajectories deleted by pipeline step 13b on $(date -Is).
+# Same checkpoint, seed, env + model flags as the original step 3 (git $_GIT_SHA).
+# NOT bit-identical: CPU float nondeterminism flips sampled z/actions and episodes
+# diverge within a few steps, even same node + same code (tested 2026-12-10 on
+# poster A). Statistically equivalent (occupancy/action/length within the
+# originals' own episode-to-episode spread) -> population-level analyses
+# reproduce; episode-/frame-specific figures do not.
+# Afterwards, analysis steps can be re-run as usual (FORCE_STEP=...).
+set -e
+cd "$_REPO"
+"$_PY" dreamerv3/main.py \\
+    --configs $CONFIGS --logdir "$LOGDIR" --script eval_trajectory \\
+    --run.from_checkpoint "$_ECKPT" \\
+    --eval_trajectory.num_episodes $EVAL_EPISODES \\
+    --eval_trajectory.save_path "$TRAJ_DIR" \\
+    --eval_trajectory.vitals_only $EVAL_VITALS_ONLY \\
+    --seed $EVAL_SEED $MODEL_ARGS $EVAL_ENV_ARGS --jax.platform cpu
+echo "$_ECKPT" > "$TRAJ_DIR/eval_ckpt.txt"
+rm -f "$TRAJ_DIR/TRAJECTORIES_DELETED.txt"
+echo "Regenerated $TRAJ_DIR"
+EOF
+        chmod +x "$TRAJ_DIR/REGENERATE.sh"
+        _N=$(ls "$TRAJ_DIR"/episode_*.pkl | wc -l)
+        _MB=$(du -cm "$TRAJ_DIR"/episode_*.pkl "$TRAJ_DIR"/all_episodes.pkl 2>/dev/null | tail -1 | cut -f1)
+        printf 'deleted=%s\njob=%s\ngit=%s\nepisodes=%s\nfreed_mb=%s\neval_ckpt=%s\neval_ckpt_source=%s\neval_seed=%s\nregenerate=sbatch %s/REGENERATE.sh\n' \
+            "$(date -Is)" "${SLURM_JOB_ID:-none}" "$_GIT_SHA" "$_N" "${_MB:-?}" \
+            "$_ECKPT" "$_ECKPT_NOTE" "$EVAL_SEED" "$TRAJ_DIR" > "$TRAJ_DIR/TRAJECTORIES_DELETED.txt"
+        rm -f "$TRAJ_DIR"/episode_*.pkl "$TRAJ_DIR"/all_episodes.pkl
+        echo "[$(date -Is)] step 13b deleted $_N episodes (${_MB:-?} MB) from $TRAJ_DIR" >> "${STAMP_DIR}/history.log"
+        echo "  [cleanup] deleted $_N trajectory episodes (~${_MB:-?} MB); regenerate: sbatch $TRAJ_DIR/REGENERATE.sh"
     fi
 fi
 

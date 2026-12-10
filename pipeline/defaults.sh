@@ -148,6 +148,18 @@ DSA_INCLUDE_E=False
 # afterward. Set false to keep them (e.g. to re-run manifolds without re-rolling).
 DSA_CLEANUP_DUMPS=true
 
+# --- Trajectory deletion (step 13b) ---
+# DELETE_TRAJECTORIES=true -> once EVERY step that reads $TRAJ_DIR is done (or
+# disabled), delete its episode_*.pkl (tens of GB/net). Keeps trajectory_meta.json,
+# run_info.json, metadata.pkl, and writes REGENERATE.sh (exact step-3 command,
+# pinned to the checkpoint step 3 actually used) + TRAJECTORIES_DELETED.txt.
+# Regenerating = CPU-only, ~35-100 min/net (`sbatch $TRAJ_DIR/REGENERATE.sh`, or
+# FORCE_STEP=3 through the pipeline). DEFAULT OFF; sweep/behavior wrappers opt in.
+# Never deletes a protected net: basename(LOGDIR) in KEEP_TRAJ_RUNS, or a
+# `.keep_trajectories` file in LOGDIR (touch it to protect any other net).
+DELETE_TRAJECTORIES="${DELETE_TRAJECTORIES:-false}"
+KEEP_TRAJ_RUNS="${KEEP_TRAJ_RUNS:-masked_k5_invert_reg_wrld45 masked_reg_worlds_test_50 masked_reg_worlds_test_104}"
+
 # --- Per-condition manifold (step 11) ---
 PERCOND_MANIFOLD=true
 PERCOND_LAYERS="dyn/deter"
