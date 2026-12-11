@@ -312,6 +312,17 @@ def extract_tuning(run_dir, ev_thresholds=(0.4,), **_):
             rows.append(_row(f'tuning/frac_ev_gt_{thr:g}_alive',
                              hit[alive].mean() if alive.any() else np.nan,
                              layer=ln))
+        # SI-EV coupling across units: do spatially selective units also
+        # carry reliable (cross-validated) spatial tuning? Spearman (SI is
+        # heavy-tailed), alive units only (dead units sit at SI=EV=0 and would
+        # inflate the correlation), NaNs dropped.
+        from scipy.stats import spearmanr, pearsonr
+        ok = alive & np.isfinite(ev) & np.isfinite(si)
+        if ok.sum() >= 10 and np.ptp(ev[ok]) > 0 and np.ptp(si[ok]) > 0:
+            rows.append(_row('tuning/si_ev_spearman',
+                             spearmanr(si[ok], ev[ok]).statistic, layer=ln))
+            rows.append(_row('tuning/si_ev_pearson',
+                             pearsonr(si[ok], ev[ok]).statistic, layer=ln))
         if alive.any():
             rows.append(_row('tuning/median_ev_alive', np.nanmedian(ev[alive]),
                              layer=ln))
@@ -558,6 +569,7 @@ STATS_METRICS = [
     'decode/mean_err', 'decode/median_err',
     'tuning/frac_ev_gt_0.4', 'tuning/frac_ev_gt_0.4_alive', 'tuning/frac_dead',
     'tuning/median_ev_alive', 'tuning/median_si_alive',
+    'tuning/si_ev_spearman', 'tuning/si_ev_pearson',
     'manifold/srsa_rho', 'manifold/hill_x0', 'manifold/hill_x_inf',
     'manifold/hill_t_half', 'manifold/sw_median',
     'coverage/coverage', 'coverage/n_visited',
@@ -773,8 +785,8 @@ def paired_panel(ax, df, man, metric, layer='', key='', ylabel=None,
                   & (stats.key == key)]
         if len(s) == 1:
             r = s.iloc[0]
-            t += f'\nΔ({r.group}−{r.ref})={r.diff_mean:.3g} [{r.ci_lo:.3g}, {r.ci_hi:.3g}], ' \
-                 f'p={r.p_wilcoxon:.3g}'
+            t += f'\nΔ({r.group}−{r.ref})={r.diff_mean:.2g}, p={r.p_wilcoxon:.2g}' \
+                 f'\n95% CI [{r.ci_lo:.2g}, {r.ci_hi:.2g}]'
     ax.set_title(t, fontsize=8)
     _despine(ax)
 
@@ -1040,6 +1052,15 @@ def make_all(df, man, out_dir, fmts=('svg', 'png'), ref=None):
             emit(plot_by_layer(df, man, thr_metric, lab, st, pct=True),
                  thr_metric.replace('tuning/', 'tuning_by_layer_')
                  .replace('.', 'p'))  # pp.save splits on '.'
+    si_items = [(m, ln, '', lab)
+                for ln in sorted(df[df.metric == 'tuning/si_ev_spearman']
+                                 .layer.unique(), reverse=True)
+                for m, lab in [('tuning/si_ev_spearman', 'Spearman ρ(SI, EV)'),
+                               ('tuning/median_si_alive', 'median SI (alive)'),
+                               ('tuning/median_ev_alive', 'median EV (alive)')]]
+    emit(plot_scalar_grid(df, man, si_items, st, ncols=3,
+                          suptitle='SI–EV coupling per network (alive units)'),
+         'tuning_si_ev_paired')
     man_items = []
     for ln in sorted(df[df.metric == 'manifold/srsa_rho'].layer.unique()):
         man_items += [('manifold/srsa_rho', ln, '', 'sRSA ρ'),
