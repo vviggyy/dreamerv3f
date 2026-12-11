@@ -1,0 +1,26 @@
+# Ego vs allo cowmob-A seed sweep (cow 2.0x, mob 0.5x, fixed_layout, 25m).
+# Matched seeds: same world per seed; the ONLY difference is EGOCENTRIC_VIEW
+# (ego = 9x9 egocentric view, allo = standard view). seed 45 ego = base A net,
+# seed 4 ego = the separately-named cowmob_..._seed4 run.
+name: cowmobA_ego_vs_allo
+groups: [ego, allo]          # first = reference group for paired tests
+colors: {ego: '#0072B2', allo: '#D55E00'}
+runs:
+  - {seed: 4, group: ego,  path: logdir/default_masked_25m_cowmob_cow2p0x_mob0p5x_seed4}
+  - {seed: 4, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed4}
+  - {seed: 8, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed8}
+  - {seed: 8, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed8}
+  - {seed: 9, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed9}
+  - {seed: 9, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed9}
+  - {seed: 14, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed14}
+  - {seed: 14, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed14}
+  - {seed: 16, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed16}
+  - {seed: 16, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed16}
+  - {seed: 19, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed19}
+  - {seed: 19, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed19}
+  - {seed: 20, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed20}
+  - {seed: 20, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed20}
+  - {seed: 23, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed23}
+  - {seed: 23, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed23}
+  - {seed: 45, group: ego,  path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x}
+  - {seed: 45, group: allo, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_allo_seed45}
