@@ -1,0 +1,25 @@
+# Ego vs allo cowmob-A seed sweep at SIZE1M (run_0All_cowmobsweep_A_seeds_1m.sh).
+# Same 9 seeds/settings as cowmobA_ego_vs_allo.yaml; only SIZE=size1m differs.
+# All 18 nets trained 1.1M steps (no seed-4/45 length mismatch).
+name: cowmobA_ego_vs_allo_1m
+groups: [ego, allo]          # first = reference group for paired tests
+colors: {ego: '#0072B2', allo: '#D55E00'}
+runs:
+  - {seed: 4, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed4}
+  - {seed: 4, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed4}
+  - {seed: 8, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed8}
+  - {seed: 8, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed8}
+  - {seed: 9, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed9}
+  - {seed: 9, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed9}
+  - {seed: 14, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed14}
+  - {seed: 14, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed14}
+  - {seed: 16, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed16}
+  - {seed: 16, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed16}
+  - {seed: 19, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed19}
+  - {seed: 19, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed19}
+  - {seed: 20, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed20}
+  - {seed: 20, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed20}
+  - {seed: 23, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed23}
+  - {seed: 23, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed23}
+  - {seed: 45, group: ego, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_ego_seed45}
+  - {seed: 45, group: allo, path: logdir/default_masked_1m_cowmobsweep_cow2p0x_mob0p5x_allo_seed45}
