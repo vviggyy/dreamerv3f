@@ -74,6 +74,105 @@ SUBSET_ACHIEVEMENTS = [
     'collect_drink', 'sleep', 'make_wood_pickaxe', 'make_wood_sword',
 ]
 
+# Intuitive behavior categories for the rate/lift heatmaps: rows are ordered by
+# category (separator lines + a colored category label on the left), and a
+# category-level view (`*_grouped`) asks "does this vital level make ANY behavior
+# of the category more likely within the horizon?" (OR over members, so it is a
+# real probability, not an average of member lifts). Order = what the behavior
+# does for the agent: restore a vital first, then the tech tree
+# (gather -> build -> tools/weapons), then combat. Within a category, members
+# follow the tech tree. Anything not listed falls into 'other' (kept, at the end).
+BEHAVIOR_GROUPS = [
+    ('+food', VITAL_COLORS['food'], ['eat_cow', 'eat_plant']),
+    ('+drink', VITAL_COLORS['drink'], ['collect_drink']),
+    ('+energy', VITAL_COLORS['energy'], ['sleep', 'wake_up']),
+    ('gather', '#8c564b', ['collect_wood', 'collect_sapling', 'collect_stone',
+                           'collect_coal', 'collect_iron', 'collect_diamond']),
+    ('build', '#7f7f7f', ['place_table', 'place_furnace', 'place_stone',
+                          'place_plant']),
+    ('tools', '#9467bd', ['make_wood_pickaxe', 'make_stone_pickaxe',
+                          'make_iron_pickaxe']),
+    ('weapons', '#17becf', ['make_wood_sword', 'make_stone_sword',
+                            'make_iron_sword']),
+    ('combat', '#e377c2', ['defeat_zombie', 'defeat_skeleton']),
+]
+OTHER_GROUP = ('other', '#555555')
+
+
+def behavior_group(name):
+    """(group, color) of a behavior name. A group name maps to itself, so the
+    category-level stats (whose rows ARE groups) color the same way."""
+    for g, c, members in BEHAVIOR_GROUPS:
+        if name == g or name in members:
+            return g, c
+    return OTHER_GROUP
+
+
+def order_by_group(names):
+    """Indices into `names` sorted by BEHAVIOR_GROUPS order (then member order;
+    'other' last, alphabetical), plus the spans [(group, color, start, stop)] of
+    the reordered list, for separators/labels."""
+    rank = {}
+    for gi, (g, _, members) in enumerate(BEHAVIOR_GROUPS):
+        rank[g] = (gi, -1)
+        for mi, m in enumerate(members):
+            rank[m] = (gi, mi)
+    order = sorted(range(len(names)),
+                   key=lambda i: rank.get(names[i], (len(BEHAVIOR_GROUPS), 0))
+                   + (names[i],))
+    spans = []
+    for pos, i in enumerate(order):
+        g, c = behavior_group(names[i])
+        if spans and spans[-1][0] == g:
+            spans[-1][3] = pos + 1
+        else:
+            spans.append([g, c, pos, pos + 1])
+    return order, [tuple(s) for s in spans]
+
+
+def _decorate_groups(fig, axes, spans, label_groups=True, fontsize=8):
+    """Draw category separators on every panel, color the first panel's row
+    labels by category, and (label_groups) write each category name to the left
+    of the row labels, vertically centered on its rows."""
+    for ax in axes:
+        for _, _, start, _ in spans[1:]:
+            ax.axhline(start - 0.5, color='k', lw=0.9)
+    ax0 = axes[0]
+    for lab in ax0.get_yticklabels():
+        y = int(round(lab.get_position()[1]))
+        for g, c, start, stop in spans:
+            if start <= y < stop:
+                lab.set_color(c)
+    if not label_groups:
+        return
+    # Place category names just left of the widest row label (measured after a
+    # draw, so it works for any label length / font size).
+    fig.canvas.draw()
+    rend = fig.canvas.get_renderer()
+    bbs = [l.get_window_extent(rend) for l in ax0.get_yticklabels()]
+    if not bbs:
+        return
+    x_left = min(b.x0 for b in bbs)
+    x_fig = fig.transFigure.inverted().transform((x_left - 6, 0))[0]
+    for g, c, start, stop in spans:
+        y_disp = ax0.transData.transform((0, (start + stop - 1) / 2))[1]
+        y_fig = fig.transFigure.inverted().transform((0, y_disp))[1]
+        fig.text(x_fig, y_fig, g, ha='right', va='center', color=c,
+                 fontsize=fontsize, fontweight='bold')
+
+
+def group_stats(stats):
+    """Category-level view of compute_achievement_rate_vs_vital output: a stats
+    dict of the same shape whose rows are the categories (P = p(any member
+    within horizon | vital), base = its marginal). None if the stats predate
+    category support (old vital_dynamics_results.pkl)."""
+    if 'groups' not in stats[VITALS[0]]:
+        return None
+    return {v: {'levels': s['levels'], 'ach': s['groups'], 'P': s['gP'],
+                'counts': s['counts'], 'base': s['gbase']}
+            for v, s in stats.items()}
+
+
 # Raw actions folded into the achievement rate/lift analysis as extra "behavior"
 # rows (they are not achievements — we're showing how behavior shifts with state,
 # e.g. does the agent sleep more when energy is low?). name -> crafter action idx.
@@ -737,7 +836,9 @@ def compute_achievement_rate_vs_vital(episodes, horizon=15, extra_actions=None,
     comes from behavior, not a forward pass. Behaviors = achievement unlocks plus
     any `extra_actions` ({name: action_idx}, e.g. BEHAVIOR_ACTIONS for 'sleep'),
     folded in via get_events. Returns {vital: {'levels', 'ach', 'P'(n_ach,
-    n_levels), 'counts'(n_levels)}}.
+    n_levels), 'counts'(n_levels), 'base'(n_ach)}} plus the category-level
+    view (BEHAVIOR_GROUPS): 'groups' (names present), 'gP'(n_groups, n_levels),
+    'gbase'(n_groups) where a category "occurs" if ANY member does.
 
     `phase` (None/'day'/'night') restricts the CONDITIONING steps by time of day
     (peak-window daylight: day = daylight >= `bright`, night <= `dark`; twilight
@@ -747,7 +848,16 @@ def compute_achievement_rate_vs_vital(episodes, horizon=15, extra_actions=None,
     levels = np.arange(VITAL_MAX + 1)
     ach_names = sorted({a for ep in episodes for a in get_events(ep, extra_actions)})
     idx = {a: i for i, a in enumerate(ach_names)}
+    # Category rows: member indices per BEHAVIOR_GROUPS entry present in data
+    # (+ 'other' for anything uncategorized).
+    gmembers = {}
+    for a in ach_names:
+        gmembers.setdefault(behavior_group(a)[0], []).append(idx[a])
+    gnames = ([g for g, _, _ in BEHAVIOR_GROUPS if g in gmembers]
+              + ([OTHER_GROUP[0]] if OTHER_GROUP[0] in gmembers else []))
+    gidx = [gmembers[g] for g in gnames]
     acc = {v: {'hit': np.zeros((len(ach_names), len(levels))),
+               'ghit': np.zeros((len(gnames), len(levels))),
                'tot': np.zeros(len(levels))} for v in VITALS}
     for ep in episodes:
         vit = get_vitals(ep)
@@ -771,6 +881,8 @@ def compute_achievement_rate_vs_vital(episodes, horizon=15, extra_actions=None,
             for t0 in tlist:
                 lo = max(0, t0 - horizon)
                 future[ai, lo:t0 + 1] = True
+        gfuture = (np.stack([future[ix].any(axis=0) for ix in gidx])
+                   if gidx else np.zeros((0, T), dtype=bool))
         for v in VITALS:
             vv = np.asarray(vit[v])[:T]
             for lvl in levels:
@@ -782,6 +894,7 @@ def compute_achievement_rate_vs_vital(episodes, horizon=15, extra_actions=None,
                     continue
                 acc[v]['tot'][lvl] += n
                 acc[v]['hit'][:, lvl] += future[:, mask].sum(axis=1)
+                acc[v]['ghit'][:, lvl] += gfuture[:, mask].sum(axis=1)
     out = {}
     for v in VITALS:
         tot = acc[v]['tot']
@@ -793,14 +906,18 @@ def compute_achievement_rate_vs_vital(episodes, horizon=15, extra_actions=None,
             total = tot.sum()
             base = (acc[v]['hit'].sum(axis=1) / total
                     if total > 0 else np.full(len(ach_names), np.nan))
+            gP = np.where(tot > 0, acc[v]['ghit'] / tot, np.nan)
+            gbase = (acc[v]['ghit'].sum(axis=1) / total
+                     if total > 0 else np.full(len(gnames), np.nan))
         out[v] = {'levels': levels, 'ach': ach_names, 'P': P,
-                  'counts': tot, 'base': base}
+                  'counts': tot, 'base': base,
+                  'groups': gnames, 'gP': gP, 'gbase': gbase}
     return out
 
 
 def plot_achievement_rate_vs_vital(stats, save_path, horizon, ach_subset=None,
                                    fname='achievement_rate_vs_vital',
-                                   title='p(achievement | vital)'):
+                                   title='p(achievement | vital)', grouped=True):
     """Heatmap per vital: rows = achievements, cols = vital level, color =
     P(unlock within horizon | vital). Shared color scale across vitals.
 
@@ -822,6 +939,13 @@ def plot_achievement_rate_vs_vital(stats, save_path, horizon, ach_subset=None,
     else:
         rows = list(range(len(all_achs)))
         achs = all_achs
+    spans = None
+    if grouped and ach_subset is None:
+        # Reorder rows by behavior category (BEHAVIOR_GROUPS); a curated subset
+        # keeps its own order.
+        order, spans = order_by_group(achs)
+        rows = [rows[i] for i in order]
+        achs = [achs[i] for i in order]
     # P restricted to the displayed rows, per vital
     P = {v: stats[v]['P'][rows, :] for v in VITALS}
     vmax = max([np.nanmax(P[v]) for v in VITALS
@@ -857,6 +981,12 @@ def plot_achievement_rate_vs_vital(stats, save_path, horizon, ach_subset=None,
     else:
         fig.suptitle(f'{title} — empirical conditional '
                      '(n below each column)', fontsize=12)
+    # After colorbar + suptitle so the measured label positions are final.
+    if spans is not None:
+        # Rows that ARE categories (the *_grouped view) need no category label.
+        _decorate_groups(fig, axes, spans,
+                         label_groups=any(a != behavior_group(a)[0] for a in achs),
+                         fontsize=(13 if pp.is_poster() else 8))
     out = Path(save_path) / f'{fname}.{FIG_EXT}'
     fig.savefig(out, dpi=130, bbox_inches='tight', pad_inches=0.2)
     plt.close(fig)
@@ -867,7 +997,7 @@ def plot_achievement_lift_vs_vital(stats, save_path, horizon, ach_subset=None,
                                    fname='achievement_lift_vs_vital',
                                    title='p(action | vital) / p(action)',
                                    n_min=20, log=True, vmin=0.5, vmax=2.0,
-                                   vmax_cap=4.0):
+                                   vmax_cap=4.0, grouped=True):
     """Lift heatmap per vital: rows = achievements, cols = vital level, color =
     p(unlock within horizon | vital) / p(unlock within horizon). This divides
     out each achievement's base rate so the color reads as enrichment relative
@@ -900,6 +1030,13 @@ def plot_achievement_lift_vs_vital(stats, save_path, horizon, ach_subset=None,
     else:
         rows = list(range(len(all_achs)))
         achs = all_achs
+    spans = None
+    if grouped and ach_subset is None:
+        # Reorder rows by behavior category (BEHAVIOR_GROUPS); a curated subset
+        # keeps its own order.
+        order, spans = order_by_group(achs)
+        rows = [rows[i] for i in order]
+        achs = [achs[i] for i in order]
     # lift = P / base, per vital, restricted to displayed rows + count-masked
     lift = {}
     for v in VITALS:
@@ -973,6 +1110,12 @@ def plot_achievement_lift_vs_vital(stats, save_path, horizon, ach_subset=None,
         fig.suptitle(f'{title} — enrichment vs base rate '
                      f'(horizon {horizon}; cols <{n_min} steps masked; {scale_txt})',
                      fontsize=12)
+    # After colorbar + suptitle so the measured label positions are final.
+    if spans is not None:
+        # Rows that ARE categories (the *_grouped view) need no category label.
+        _decorate_groups(fig, axes, spans,
+                         label_groups=any(a != behavior_group(a)[0] for a in achs),
+                         fontsize=(13 if pp.is_poster() else 8))
     out = Path(save_path) / f'{fname}.{FIG_EXT}'
     fig.savefig(out, dpi=130, bbox_inches='tight', pad_inches=0.2)
     plt.close(fig)
@@ -1143,6 +1286,20 @@ def main():
                 outputs.append(str(out5d))
                 print(f'Wrote {out5d}')
 
+            # 5d'. Category-level lift: one row per BEHAVIOR_GROUPS category,
+            # p(any member within horizon | vital) / p(any member).
+            g_stats = group_stats(av_stats)
+            if g_stats is not None:
+                out5g = plot_achievement_lift_vs_vital(
+                    g_stats, save_dir, args.achievement_horizon,
+                    fname='achievement_lift_vs_vital_grouped',
+                    title='p(category | vital) / p(category)',
+                    n_min=args.lift_min_count, log=not args.lift_linear,
+                    vmin=args.lift_vmin, vmax=args.lift_vmax)
+                if out5g:
+                    outputs.append(str(out5g))
+                    print(f'Wrote {out5g}')
+
             # 5e. Day/night gain views — same enrichment, split by time of day
             # (full + subset for each phase). Needs per-step daylight.
             if any(get_daylight(ep) is not None for ep in episodes):
@@ -1163,7 +1320,15 @@ def main():
                         title=f'p(action | vital) / p(action) [{phase}, subset]',
                         n_min=args.lift_min_count, log=not args.lift_linear,
                         vmin=args.lift_vmin, vmax=args.lift_vmax)
-                    for o in (o_full, o_sub):
+                    g_ph = group_stats(ph_stats)
+                    o_grp = (plot_achievement_lift_vs_vital(
+                        g_ph, save_dir, args.achievement_horizon,
+                        fname=f'achievement_lift_vs_vital_grouped_{phase}',
+                        title=f'p(category | vital) / p(category) [{phase}]',
+                        n_min=args.lift_min_count, log=not args.lift_linear,
+                        vmin=args.lift_vmin, vmax=args.lift_vmax)
+                        if g_ph is not None else None)
+                    for o in (o_full, o_sub, o_grp):
                         if o:
                             outputs.append(str(o))
                             print(f'Wrote {o}')

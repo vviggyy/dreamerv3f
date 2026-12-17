@@ -256,6 +256,16 @@ def extract_lift(run_dir, lift_min_count=20, **_):
             for li, lvl in enumerate(s['levels']):
                 rows.append(_row('lift/lift', L[ai, li], layer=vital, key=a,
                                  x=lvl))
+        # Category-level lift (vital_dynamics BEHAVIOR_GROUPS: OR over members);
+        # only in pkls written after 2026-12-17 — rerun step 3b for older nets.
+        if 'groups' in s:
+            with np.errstate(invalid='ignore', divide='ignore'):
+                GL = np.asarray(s['gP']) / np.asarray(s['gbase'])[:, None]
+            GL[:, counts < lift_min_count] = np.nan
+            for gi, g in enumerate(s['groups']):
+                for li, lvl in enumerate(s['levels']):
+                    rows.append(_row('lift/group_lift', GL[gi, li],
+                                     layer=vital, key=g, x=lvl))
     return rows
 
 
@@ -920,20 +930,32 @@ def plot_lift_lines(df, man, behaviors=None, vitals=None, clip=(1 / 8, 8),
     return fig
 
 
-def plot_lift_heatmaps(df, man, vitals=None, clip=(0.5, 2.0), min_nets=3):
+def plot_lift_heatmaps(df, man, vitals=None, clip=(0.5, 2.0), min_nets=3,
+                       metric='lift/lift'):
     """Geometric-mean lift heatmaps (rows = behaviors, cols = vital level), one
     row of panels per group plus a log2(group / ref) difference row when there
-    are two groups. Cells with < `min_nets` defined networks are grey."""
+    are two groups. Cells with < `min_nets` defined networks are grey. Rows are
+    ordered by behavior category (vital_dynamics.BEHAVIOR_GROUPS: +food,
+    +drink, +energy, gather, build, tools, weapons, combat) with separators and
+    category-colored labels. `metric='lift/group_lift'` plots the category-level
+    lift (one row per category) instead."""
     plt = _plt()
     from matplotlib.colors import LogNorm, TwoSlopeNorm
     try:
-        from vital_dynamics import VITALS
+        from vital_dynamics import VITALS, order_by_group, _decorate_groups
     except Exception:
         VITALS = ['health', 'food', 'drink', 'energy']
+        order_by_group = _decorate_groups = None
     vitals = vitals or VITALS
-    sub = df[df.metric == 'lift/lift'].copy()
+    sub = df[df.metric == metric].copy()
+    if sub.empty:
+        return None
     sub['value'] = np.log2(np.clip(sub.value, 1 / 8, 8))
     behs = sorted(sub.key.unique())
+    spans = None
+    if order_by_group is not None:
+        order, spans = order_by_group(behs)
+        behs = [behs[i] for i in order]
     levels = np.arange(10)
     G = man['groups']
     rows = list(G) + (['diff'] if len(G) == 2 else [])
@@ -985,9 +1007,25 @@ def plot_lift_heatmaps(df, man, vitals=None, clip=(0.5, 2.0), min_nets=3):
                 ax.set_title(v, fontsize=9)
             if ci == len(vitals) - 1:
                 fig.colorbar(im, ax=ax, fraction=0.05)
-    fig.suptitle('Achievement lift: geometric mean across networks '
+    what = 'Category' if metric == 'lift/group_lift' else 'Achievement'
+    fig.suptitle(f'{what} lift: geometric mean across networks '
                  f'(grey = < {min_nets} nets with data)', fontsize=9)
     fig.tight_layout()
+    if spans is not None:
+        # Category rows need no category name; behavior rows get one, which
+        # sits where the condition ylabel was -> push that ylabel further left.
+        label = metric != 'lift/group_lift'
+        for ri in range(len(rows)):
+            n_txt = len(fig.texts)
+            _decorate_groups(fig, axes[ri], spans, label_groups=label,
+                             fontsize=6)
+            if label:
+                rend = fig.canvas.get_renderer()
+                x0 = min(t.get_window_extent(rend).x0
+                         for t in fig.texts[n_txt:])
+                ax0 = axes[ri, 0]
+                xa = ax0.transAxes.inverted().transform((x0 - 10, 0))[0]
+                ax0.yaxis.set_label_coords(xa, 0.5)
     return fig
 
 
@@ -1040,6 +1078,9 @@ def make_all(df, man, out_dir, fmts=('svg', 'png'), ref=None):
     if (df.metric == 'lift/lift').any():
         emit(plot_lift_lines(df, man), 'lift_lines_subset')
         emit(plot_lift_heatmaps(df, man), 'lift_heatmaps')
+    if (df.metric == 'lift/group_lift').any():
+        emit(plot_lift_heatmaps(df, man, metric='lift/group_lift'),
+             'lift_heatmaps_grouped')
     if (df.metric == 'decode/mean_err').any():
         emit(plot_by_layer(df, man, 'decode/mean_err',
                            'Decode error (Manhattan tiles)', st),

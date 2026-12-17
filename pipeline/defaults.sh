@@ -193,6 +193,7 @@ SMOOTH_SIGMA=0
 PEAK_SMOOTH_SIGMA=1.5
 PEAK_THRESHOLD_FRAC=0.75
 PEAK_PROMINENCE_FRAC=0.1
+PEAK_METHOD=prominence          # pf_peaks: fields (connected regions) | prominence (2-D find_peaks); both always stored
 EV_FILTER=0.4
 MIN_BBOX=5
 DIST_CUTOFF=7

@@ -580,6 +580,7 @@ elif [ "$RUN_ANALYSIS" != "true" ]; then echo "  [status] STEP 7 SKIPPED (RUN_AN
     TUNING_ARGS+=" --peak_smooth_sigma $PEAK_SMOOTH_SIGMA"
     TUNING_ARGS+=" --peak_threshold_frac $PEAK_THRESHOLD_FRAC"
     TUNING_ARGS+=" --peak_prominence_frac $PEAK_PROMINENCE_FRAC"
+    TUNING_ARGS+=" --peak_method ${PEAK_METHOD:-fields}"
     TUNING_ARGS+=" --ev_filter $EV_FILTER --min_bbox $MIN_BBOX --dist_cutoff $DIST_CUTOFF"
     [ -n "$TUNING_LAYERS" ]    && TUNING_ARGS+=" --layers $TUNING_LAYERS"
     [ -n "$TUNING_TEST_DATA" ] && TUNING_ARGS+=" --test_data $TUNING_TEST_DATA"

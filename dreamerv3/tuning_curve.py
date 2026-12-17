@@ -326,6 +326,105 @@ def count_tuning_curve_peaks(tc, smooth_sigma=1.5, min_area=4, mad_k=3.0,
     return count
 
 
+def find_peaks_2d(tc, smooth_sigma=1.5, mad_k=3.0, prominence_frac=0.15,
+                  height=None):
+    """2-D analogue of ``scipy.signal.find_peaks(x, height=, prominence=)`` on a
+    tuning curve. Returns (peaks [(row, col), ...], prominences, heights), sorted
+    by prominence, for local maxima with height >= ``height`` and topographic
+    prominence >= ``prominence_frac`` * range.
+
+    Prominence is the exact 2-D generalization of find_peaks': how far a peak
+    drops before you can reach a taller peak = its height minus the height of
+    its key saddle. Computed by flooding visited bins from the top down
+    (8-connected union-find): when two "islands" first touch at bin s, the
+    island whose summit is lower dies with prominence = summit - z[s]. The
+    global max gets prominence = its height - the lowest visited bin.
+
+    Unlike count_tuning_curve_peaks (connected supra-threshold REGIONS), this
+    separates two bumps that sit in one above-threshold blob if the dip between
+    them is deep enough, and it doesn't need a min-area rule — a 1-bin spike
+    has ~0 prominence after smoothing. NaN = unvisited (walls): two peaks only
+    "connect" through visited bins.
+
+    ``height`` defaults to the same robust threshold as count_tuning_curve_peaks
+    (median + mad_k * 1.4826 * MAD over visited bins).
+    """
+    z = np.array(tc, dtype=float)
+    valid = ~np.isnan(z)
+    if valid.sum() < 2:
+        return [], np.array([]), np.array([])
+    if smooth_sigma > 0:                       # NaN-aware smoothing (as above)
+        base = np.nanmin(z)
+        z = gaussian_filter(np.where(valid, z, base), sigma=smooth_sigma)
+        z[~valid] = np.nan
+    vals = z[valid]
+    zmin, zmax = float(vals.min()), float(vals.max())
+    rng = zmax - zmin
+    if rng <= 0:
+        return [], np.array([]), np.array([])
+    if height is None:
+        med = float(np.median(vals))
+        mad = float(np.median(np.abs(vals - med)))
+        height = med + mad_k * 1.4826 * mad if mad > 0 else med + 0.5 * rng
+    min_prom = prominence_frac * rng
+    # Only bins >= height - min_prom can matter: a qualifying peak (>= height)
+    # still unmerged at that level already has prominence >= min_prom.
+    floor = height - min_prom
+    H, W = z.shape
+    flat = np.flatnonzero(valid & (z >= floor))
+    flat = flat[np.argsort(-z.flat[flat], kind='stable')]
+    parent = {}
+    summit = {}                                # root -> flat idx of its summit
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    prom = {}                                  # summit idx -> prominence
+    for p in flat:
+        r, c = divmod(int(p), W)
+        roots = set()
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                if dr == dc == 0:
+                    continue
+                rr, cc = r + dr, c + dc
+                if 0 <= rr < H and 0 <= cc < W:
+                    q = rr * W + cc
+                    if q in parent:
+                        roots.add(find(q))
+        parent[p] = p
+        if not roots:
+            summit[p] = p                      # new local maximum
+            continue
+        roots = sorted(roots, key=lambda k: -z.flat[summit[k]])
+        keep = roots[0]
+        for k in roots[1:]:                    # lower islands die at this saddle
+            prom[summit[k]] = z.flat[summit[k]] - z.flat[p]
+            parent[k] = keep
+        parent[p] = keep
+    # Islands never merged above the floor: prominence >= summit - floor
+    # (exact for the global max, which is the tallest: summit - zmin).
+    for k in {find(p) for p in parent}:
+        s = summit[k]
+        prom[s] = (zmax - zmin) if z.flat[s] == zmax else z.flat[s] - floor
+    peaks = [(s, pr) for s, pr in prom.items()
+             if pr >= min_prom and z.flat[s] >= height]
+    peaks.sort(key=lambda t: -t[1])
+    coords = [divmod(int(s), W) for s, _ in peaks]
+    return (coords, np.array([pr for _, pr in peaks]),
+            np.array([z.flat[s] for s, _ in peaks]))
+
+
+def count_tc_peaks_prominence(tc, smooth_sigma=1.5, mad_k=3.0,
+                              prominence_frac=0.15, **legacy):
+    """Number of find_peaks_2d peaks (prominence-based #peaks)."""
+    return len(find_peaks_2d(tc, smooth_sigma=smooth_sigma, mad_k=mad_k,
+                             prominence_frac=prominence_frac)[0])
+
+
 def spatial_coherence(tc):
     """Muller-Kubie spatial coherence: Pearson r between each visited bin's rate
     and the mean rate of its (up to 8) visited neighbours.
@@ -766,7 +865,8 @@ def analyze_layer(layer_name, activations, positions, groups, area,
                   test_groups=None, compute_hd=True, smooth_sigma=0,
                   dist_cutoff=0, peak_smooth_sigma=1.5,
                   peak_threshold_frac=0.75, peak_prominence_frac=0.1,
-                  field_coh_floor=0.5, field_ev_floor=0.15):
+                  field_coh_floor=0.5, field_ev_floor=0.15,
+                  peak_method='fields'):
     """Full tuning curve analysis for one layer.
 
     Args:
@@ -788,6 +888,11 @@ def analyze_layer(layer_name, activations, positions, groups, area,
             are discarded (default 0.75).
         peak_prominence_frac: Minimum prominence as fraction of tuning curve
             range (max - min). Default 0.1.
+        peak_method: which count becomes ``pf_peaks`` (used for single_field
+            classification): 'fields' = count_tuning_curve_peaks (connected
+            supra-threshold regions, default/legacy), 'prominence' =
+            find_peaks_2d (local maxima with 2-D topographic prominence). Both
+            are always stored as ``pf_peaks_fields`` / ``pf_peaks_prom``.
 
     Returns:
         dict with tuning_curves, metrics, groups, group_ids.
@@ -824,11 +929,18 @@ def analyze_layer(layer_name, activations, positions, groups, area,
     # Autocorrelation metrics
     autocorrs = pf_autocorr(tc_array, peak_norm=True)
     # Peak counting on tuning curves directly (no halving needed)
-    peaks = np.array([count_tuning_curve_peaks(
+    peaks_fields = np.array([count_tuning_curve_peaks(
         tc, smooth_sigma=peak_smooth_sigma,
         threshold_frac=peak_threshold_frac,
         prominence_frac=peak_prominence_frac,
     ) for tc in tc_array])
+    peaks_prom = np.array([count_tc_peaks_prominence(
+        tc, smooth_sigma=peak_smooth_sigma,
+        prominence_frac=peak_prominence_frac,
+    ) for tc in tc_array])
+    if peak_method not in ('fields', 'prominence'):
+        raise ValueError(f'peak_method must be fields|prominence, got {peak_method}')
+    peaks = peaks_prom if peak_method == 'prominence' else peaks_fields
     fieldsizes = np.array([calculate_field_size(ac) for ac in autocorrs])
     fieldasymmetries = np.array([calculate_field_asymmetry(ac) for ac in autocorrs])
 
@@ -859,6 +971,8 @@ def analyze_layer(layer_name, activations, positions, groups, area,
         'EVs': evs,
         'border_score': border_score,
         'pf_peaks': peaks,
+        'pf_peaks_fields': peaks_fields,
+        'pf_peaks_prom': peaks_prom,
         'fieldsize': fieldsizes,
         'fieldasymmetry': fieldasymmetries,
         'morans_i': morans,
@@ -1866,6 +1980,13 @@ def main():
                         help='Fraction of tuning curve max below which peaks are discarded (default 0.75)')
     parser.add_argument('--peak_prominence_frac', type=float, default=0.1,
                         help='Min prominence as fraction of tuning curve range (default 0.1)')
+    parser.add_argument('--peak_method', choices=['fields', 'prominence'],
+                        default='fields',
+                        help="which #peaks drives pf_peaks/single_field: 'fields' "
+                             "(connected supra-threshold regions, default) or "
+                             "'prominence' (2-D find_peaks: local maxima with "
+                             "topographic prominence >= peak_prominence_frac*range). "
+                             "Both are stored as pf_peaks_fields / pf_peaks_prom.")
     parser.add_argument('--ev_filter', type=float, default=0.4,
                         help='EV cutoff for filtered SI/EV boxplots (default 0.4)') #used for "exmple tuning curves" 
     parser.add_argument('--dist_cutoff', type=float, default=7,
@@ -2209,6 +2330,7 @@ def main():
             peak_smooth_sigma=args.peak_smooth_sigma,
             peak_threshold_frac=args.peak_threshold_frac,
             peak_prominence_frac=args.peak_prominence_frac,
+            peak_method=args.peak_method,
         )
         all_results.append(result)
 
