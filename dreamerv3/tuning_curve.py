@@ -734,25 +734,27 @@ def compute_tuning_curves_and_si(rates, position, epoch, area, smooth_sigma=0):
     return tc_array, si_values
 
 
-def compute_hd_info(rates, hd, epoch):
-    """Compute head direction tuning curves and mutual information.
+def compute_hd_info(activations, facing):
+    """Head-direction Skaggs information + per-direction tuning curves.
+
+    Crafter facing is categorical (4 cardinal directions), so this bins by
+    direction INDEX, not angle. The previous version binned atan2 angles on a
+    4-bin (-pi, pi) grid: the 4 angles sit exactly on the bin edges, so up and
+    left were merged into one bin and another bin stayed empty -- HD_info (and
+    the HD_cells / spatial_HD classes built on it) were unreliable before
+    2026-12-16. See dreamerv3/hd_tuning.py for the full cell-level analysis.
 
     Returns:
-        hd_info: (N_neurons,) HD mutual information
+        hd_info: (N_neurons,) Skaggs info in bits/spike (NaN where undefined)
+        hd_eta2: (N_neurons,) variance explained by direction
+        hd_tc:   (N_neurons, 4) mean activation per direction (E, N, W, S)
     """
-    if hd is None:
-        return np.zeros(rates.shape[1])
-
-    # 4 cardinal directions for Crafter: up/down/left/right
-    # atan2 values: right=0, up=pi/2, left=pi, down=-pi/2
-    hd_tc = nap.compute_1d_tuning_curves_continuous(
-        rates, hd, ep=epoch,
-        nb_bins=4, minmax=(-np.pi, np.pi),
-    )
-    hd_mi = nap.compute_1d_mutual_info(
-        hd_tc, hd, hd.time_support,
-    )
-    return hd_mi['SI'].values
+    from hd_tuning import hd_skaggs_info, eta2, facing_to_dir
+    if facing is None:
+        n = activations.shape[1]
+        return np.zeros(n), np.zeros(n), np.full((n, 4), np.nan)
+    info, tc = hd_skaggs_info(activations, facing)
+    return info, eta2(activations, facing_to_dir(facing)), tc
 
 
 # ---------------------------------------------------------------------------
@@ -796,7 +798,7 @@ def analyze_layer(layer_name, activations, positions, groups, area,
     # Build pynapple objects
     rates, position, hd, epoch = build_pynapple_objects(
         positions, activations, groups, area,
-        facing=facing if compute_hd else None,
+        facing=None,  # HD is computed categorically below
     )
 
     # Tuning curves + spatial info
@@ -804,11 +806,11 @@ def analyze_layer(layer_name, activations, positions, groups, area,
         rates, position, epoch, area, smooth_sigma=smooth_sigma,
     )
 
-    # HD info
+    # HD info (categorical over the 4 facing directions; see compute_hd_info)
     if compute_hd and facing is not None:
-        hd_info = compute_hd_info(rates, hd, epoch)
+        hd_info, hd_eta2, hd_tc = compute_hd_info(activations, facing)
     else:
-        hd_info = np.zeros(n_neurons)
+        hd_info, hd_eta2, hd_tc = compute_hd_info(activations, None)
 
     # EV reliability: use test data if available, else train data
     if test_activations is not None and test_positions is not None:
@@ -853,6 +855,7 @@ def analyze_layer(layer_name, activations, positions, groups, area,
     metrics = {
         'SI': si_values,
         'HD_info': hd_info,
+        'HD_eta2': hd_eta2,
         'EVs': evs,
         'border_score': border_score,
         'pf_peaks': peaks,
@@ -879,6 +882,7 @@ def analyze_layer(layer_name, activations, positions, groups, area,
         'metrics': metrics,
         'cell_groups': cell_groups,
         'group_ids': group_ids,
+        'hd_tuning_curves': hd_tc,
     }
 
 
@@ -2249,6 +2253,7 @@ def main():
             'metrics': res['metrics'],
             'cell_groups': {k: v for k, v in res['cell_groups'].items()},
             'group_ids': res['group_ids'],
+            'hd_tuning_curves': res.get('hd_tuning_curves'),
         }
 
     results_path = save_dir / 'tuning_results.pkl'
