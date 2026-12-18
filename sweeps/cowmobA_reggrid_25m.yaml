@@ -1,0 +1,111 @@
+# 5x5 weight-decay x L1 grid, 25m EGO cowmob-A (run_0All_cowmobsweep_A_seeds_reggrid.sh), seeds 8 9 14.
+# group = wd<WD>_l1x<L1 multiplier>; L1x multiplies wm 1 / policy 1e-2 / value 1e-2.
+# Reference wd1_l1x1 = existing ego seed sweep. Reused corner cells: wd1_l1x0 = ..._wd1_l1off,
+# wd0_l1x1 = ..._wd0_l1on, wd0_l1x0 = ..._wd0_l1off (run_0All_cowmobsweep_A_seeds_reg.sh).
+name: cowmobA_reggrid_25m
+groups: [wd1_l1x1, wd0_l1x0, wd0_l1x0p3, wd0_l1x1, wd0_l1x3, wd0_l1x10, wd0p1_l1x0, wd0p1_l1x0p3, wd0p1_l1x1, wd0p1_l1x3, wd0p1_l1x10, wd0p3_l1x0, wd0p3_l1x0p3, wd0p3_l1x1, wd0p3_l1x3, wd0p3_l1x10, wd1_l1x0, wd1_l1x0p3, wd1_l1x3, wd1_l1x10, wd3_l1x0, wd3_l1x0p3, wd3_l1x1, wd3_l1x3, wd3_l1x10]   # first = reference for paired tests
+grid:   # 2-D heatmaps in across_nets (group: [weight decay, L1 multiplier])
+  x: {name: 'L1 multiplier', values: [0, 0.3, 1, 3, 10]}
+  y: {name: 'weight decay', values: [0, 0.1, 0.3, 1, 3]}
+  cells:
+    wd0_l1x0: [0, 0]
+    wd0_l1x0p3: [0, 0.3]
+    wd0_l1x1: [0, 1]
+    wd0_l1x3: [0, 3]
+    wd0_l1x10: [0, 10]
+    wd0p1_l1x0: [0.1, 0]
+    wd0p1_l1x0p3: [0.1, 0.3]
+    wd0p1_l1x1: [0.1, 1]
+    wd0p1_l1x3: [0.1, 3]
+    wd0p1_l1x10: [0.1, 10]
+    wd0p3_l1x0: [0.3, 0]
+    wd0p3_l1x0p3: [0.3, 0.3]
+    wd0p3_l1x1: [0.3, 1]
+    wd0p3_l1x3: [0.3, 3]
+    wd0p3_l1x10: [0.3, 10]
+    wd1_l1x0: [1, 0]
+    wd1_l1x0p3: [1, 0.3]
+    wd1_l1x1: [1, 1]
+    wd1_l1x3: [1, 3]
+    wd1_l1x10: [1, 10]
+    wd3_l1x0: [3, 0]
+    wd3_l1x0p3: [3, 0.3]
+    wd3_l1x1: [3, 1]
+    wd3_l1x3: [3, 3]
+    wd3_l1x10: [3, 10]
+runs:
+  - {seed: 8, group: wd0_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1off_seed8}
+  - {seed: 8, group: wd0_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x0p3_seed8}
+  - {seed: 8, group: wd0_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1on_seed8}
+  - {seed: 8, group: wd0_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x3_seed8}
+  - {seed: 8, group: wd0_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x10_seed8}
+  - {seed: 8, group: wd0p1_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x0_seed8}
+  - {seed: 8, group: wd0p1_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x0p3_seed8}
+  - {seed: 8, group: wd0p1_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x1_seed8}
+  - {seed: 8, group: wd0p1_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x3_seed8}
+  - {seed: 8, group: wd0p1_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x10_seed8}
+  - {seed: 8, group: wd0p3_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x0_seed8}
+  - {seed: 8, group: wd0p3_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x0p3_seed8}
+  - {seed: 8, group: wd0p3_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x1_seed8}
+  - {seed: 8, group: wd0p3_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x3_seed8}
+  - {seed: 8, group: wd0p3_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x10_seed8}
+  - {seed: 8, group: wd1_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1off_seed8}
+  - {seed: 8, group: wd1_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x0p3_seed8}
+  - {seed: 8, group: wd1_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed8}
+  - {seed: 8, group: wd1_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x3_seed8}
+  - {seed: 8, group: wd1_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x10_seed8}
+  - {seed: 8, group: wd3_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x0_seed8}
+  - {seed: 8, group: wd3_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x0p3_seed8}
+  - {seed: 8, group: wd3_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x1_seed8}
+  - {seed: 8, group: wd3_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x3_seed8}
+  - {seed: 8, group: wd3_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x10_seed8}
+  - {seed: 9, group: wd0_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1off_seed9}
+  - {seed: 9, group: wd0_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x0p3_seed9}
+  - {seed: 9, group: wd0_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1on_seed9}
+  - {seed: 9, group: wd0_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x3_seed9}
+  - {seed: 9, group: wd0_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x10_seed9}
+  - {seed: 9, group: wd0p1_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x0_seed9}
+  - {seed: 9, group: wd0p1_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x0p3_seed9}
+  - {seed: 9, group: wd0p1_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x1_seed9}
+  - {seed: 9, group: wd0p1_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x3_seed9}
+  - {seed: 9, group: wd0p1_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x10_seed9}
+  - {seed: 9, group: wd0p3_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x0_seed9}
+  - {seed: 9, group: wd0p3_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x0p3_seed9}
+  - {seed: 9, group: wd0p3_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x1_seed9}
+  - {seed: 9, group: wd0p3_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x3_seed9}
+  - {seed: 9, group: wd0p3_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x10_seed9}
+  - {seed: 9, group: wd1_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1off_seed9}
+  - {seed: 9, group: wd1_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x0p3_seed9}
+  - {seed: 9, group: wd1_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed9}
+  - {seed: 9, group: wd1_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x3_seed9}
+  - {seed: 9, group: wd1_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x10_seed9}
+  - {seed: 9, group: wd3_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x0_seed9}
+  - {seed: 9, group: wd3_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x0p3_seed9}
+  - {seed: 9, group: wd3_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x1_seed9}
+  - {seed: 9, group: wd3_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x3_seed9}
+  - {seed: 9, group: wd3_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x10_seed9}
+  - {seed: 14, group: wd0_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1off_seed14}
+  - {seed: 14, group: wd0_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x0p3_seed14}
+  - {seed: 14, group: wd0_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1on_seed14}
+  - {seed: 14, group: wd0_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x3_seed14}
+  - {seed: 14, group: wd0_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0_l1x10_seed14}
+  - {seed: 14, group: wd0p1_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x0_seed14}
+  - {seed: 14, group: wd0p1_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x0p3_seed14}
+  - {seed: 14, group: wd0p1_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x1_seed14}
+  - {seed: 14, group: wd0p1_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x3_seed14}
+  - {seed: 14, group: wd0p1_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p1_l1x10_seed14}
+  - {seed: 14, group: wd0p3_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x0_seed14}
+  - {seed: 14, group: wd0p3_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x0p3_seed14}
+  - {seed: 14, group: wd0p3_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x1_seed14}
+  - {seed: 14, group: wd0p3_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x3_seed14}
+  - {seed: 14, group: wd0p3_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd0p3_l1x10_seed14}
+  - {seed: 14, group: wd1_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1off_seed14}
+  - {seed: 14, group: wd1_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x0p3_seed14}
+  - {seed: 14, group: wd1_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_seed14}
+  - {seed: 14, group: wd1_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x3_seed14}
+  - {seed: 14, group: wd1_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd1_l1x10_seed14}
+  - {seed: 14, group: wd3_l1x0, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x0_seed14}
+  - {seed: 14, group: wd3_l1x0p3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x0p3_seed14}
+  - {seed: 14, group: wd3_l1x1, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x1_seed14}
+  - {seed: 14, group: wd3_l1x3, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x3_seed14}
+  - {seed: 14, group: wd3_l1x10, path: logdir/default_masked_25m_cowmobsweep_cow2p0x_mob0p5x_wd3_l1x10_seed14}

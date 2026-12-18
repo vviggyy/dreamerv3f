@@ -109,7 +109,36 @@ def load_manifest(path):
     return {'name': m.get('name', Path(path).stem), 'groups': list(groups),
             'exclude_seeds': sorted(excl),
             'colors': colors, 'runs': runs, 'root': root,
+            'grid': _parse_grid(m.get('grid'), groups),
             'manifest_path': str(Path(path).resolve())}
+
+
+def _parse_grid(g, groups):
+    """Optional 2-D factorial layout of the groups (e.g. weight decay x L1).
+
+    Manifest form::
+
+        grid:
+          x: {name: 'L1 multiplier', values: [0, 0.3, 1, 3, 10]}
+          y: {name: 'weight decay',  values: [0, 0.1, 0.3, 1, 3]}
+          cells: {wd0_l1x0: [0, 0], wd0p1_l1x0p3: [0.1, 0.3], ...}  # group: [y, x]
+
+    Returns None when absent; else dict(x, y, cells={group: (yi, xi)})."""
+    if not g:
+        return None
+    xv = [float(v) for v in g['x']['values']]
+    yv = [float(v) for v in g['y']['values']]
+    cells = {}
+    for grp, (yy, xx) in g['cells'].items():
+        if float(yy) not in yv or float(xx) not in xv:
+            raise ValueError(f'grid cell {grp}: ({yy}, {xx}) not on the axes')
+        cells[str(grp)] = (yv.index(float(yy)), xv.index(float(xx)))
+    missing = [x for x in groups if x not in cells]
+    if missing:
+        print(f'manifest grid: groups without a cell (not in heatmaps): {missing}')
+    return {'x': {'name': g['x'].get('name', 'x'), 'values': xv},
+            'y': {'name': g['y'].get('name', 'y'), 'values': yv},
+            'cells': cells}
 
 
 def check_manifest(man):
@@ -1030,6 +1059,160 @@ def plot_lift_heatmaps(df, man, vitals=None, clip=(0.5, 2.0), min_nets=3,
 
 
 # =============================================================================
+# 2-D factorial grid (e.g. weight decay x L1) heatmaps
+# =============================================================================
+
+# (metric, layer, key, label, lower_is_better). lower_is_better=None marks a
+# representation metric with no "better" direction: plain higher/lower colors.
+# Items with no data are skipped.
+GRID_ITEMS = [
+    ('train_final/score', '', '', 'train score (last 10%)', False),
+    ('train_final/crafter_score', '', '', 'train Crafter score (%)', False),
+    ('eval/crafter_score', '', '', 'eval Crafter score (%)', False),
+    ('eval/reward', '', '', 'eval reward', False),
+    ('eval/length', '', '', 'eval episode length', None),
+    ('decode/mean_err', 'dyn/deter', '', 'decode err deter (tiles)', True),
+    ('decode/mean_err', 'dyn/stoch', '', 'decode err stoch (tiles)', True),
+    ('tuning/frac_ev_gt_0.4_alive', 'dyn/deter', '', '% tuned deter (alive)', None),
+    ('tuning/frac_ev_gt_0.4_alive', 'dyn/stoch', '', '% tuned stoch (alive)', None),
+    ('tuning/frac_dead', 'dyn/deter', '', '% dead deter', None),
+    ('tuning/frac_dead', 'dyn/stoch', '', '% dead stoch', None),
+    ('tuning/median_si_alive', 'dyn/deter', '', 'median SI deter', None),
+    ('manifold/srsa_rho', 'dyn/deter', '', 'sRSA ρ deter', None),
+    ('manifold/sw_median', 'dyn/deter', '', 'SW dist deter', None),
+    ('coverage/coverage', '', '', 'coverage', None),
+]
+
+
+def grid_matrices(df, man, metric, layer='', key='', ref=None):
+    """Per grid cell: across-net mean, SD, n, and the PAIRED difference from the
+    reference group (mean over seeds present in both of value_cell - value_ref,
+    so seed/world effects cancel). Arrays are (len(y), len(x)); NaN = no data."""
+    grid = man['grid']
+    ny, nx = len(grid['y']['values']), len(grid['x']['values'])
+    mean, sd, n, delta = (np.full((ny, nx), np.nan) for _ in range(4))
+    sub = df[(df.metric == metric) & (df.layer == layer) & (df.key == key)]
+    w = sub.pivot_table(index='seed', columns='group', values='value',
+                        observed=True)
+    ref = ref or man['groups'][0]
+    for g, (yi, xi) in grid['cells'].items():
+        if g not in w:
+            continue
+        v = w[g].dropna()
+        if not len(v):
+            continue
+        mean[yi, xi] = v.mean()
+        sd[yi, xi] = v.std(ddof=1) if len(v) > 1 else np.nan
+        n[yi, xi] = len(v)
+        if ref in w:
+            d = (w[g] - w[ref]).dropna()
+            if len(d):
+                delta[yi, xi] = d.mean()
+    return {'mean': mean, 'sd': sd, 'n': n, 'delta': delta}
+
+
+def _fmt(v):
+    if not np.isfinite(v):
+        return ''
+    a = abs(v)
+    return f'{v:.0f}' if a >= 100 else f'{v:.1f}' if a >= 10 else \
+        f'{v:.2f}' if a >= 0.1 else f'{v:.2g}'
+
+
+def plot_grid_heatmaps(df, man, items=None, mode='mean', ref=None, ncols=4,
+                       min_nets=1):
+    """One heatmap per metric over the 2-D grid (rows = y factor, cols = x
+    factor, smallest value bottom-left). mode='mean': across-net mean, cell text
+    'mean ±SD' (+ n when below the full seed count); sequential colormap,
+    reversed for lower-is-better metrics so brighter = better (direction-free
+    representation metrics: brighter = higher). mode='delta': paired difference
+    vs the reference group (outlined), diverging colormap centred on 0 with
+    red = better than ref (direction-free metrics: red = higher). Cells with < `min_nets`
+    nets are grey. Percent metrics (frac_*) are shown x100."""
+    grid = man.get('grid')
+    if not grid:
+        return None
+    plt = _plt()
+    from matplotlib.patches import Rectangle
+    ref = ref or man['groups'][0]
+    items = [it for it in (items or GRID_ITEMS)
+             if ((df.metric == it[0]) & (df.layer == it[1])
+                 & (df.key == it[2])).any()]
+    if not items:
+        return None
+    xv, yv = grid['x']['values'], grid['y']['values']
+    n_full = df.groupby('group', observed=True).seed.nunique().max()
+    ncols = min(ncols, len(items))
+    nrows = int(np.ceil(len(items) / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(3.3 * ncols, 3.0 * nrows),
+                             squeeze=False)
+    for ax, (m, l, k, lab, lower_better) in zip(axes.flat, items):
+        G = grid_matrices(df, man, m, l, k, ref)
+        scale = 100.0 if 'frac_' in m else 1.0
+        M = (G['delta'] if mode == 'delta' else G['mean']) * scale
+        M = np.where(G['n'] >= min_nets, M, np.nan)
+        if mode == 'delta':
+            vmax = np.nanmax(np.abs(M)) if np.isfinite(M).any() else 1.0
+            vmax = vmax or 1.0
+            # red = better than ref (or higher, for direction-free metrics)
+            cmap = plt.get_cmap('RdBu' if lower_better else 'RdBu_r').copy()
+            vmin = -vmax
+        else:
+            cmap = plt.get_cmap('viridis_r' if lower_better else 'viridis').copy()
+            vmin = vmax = None
+        cmap.set_bad('0.85')
+        im = ax.imshow(M, origin='lower', cmap=cmap, vmin=vmin, vmax=vmax,
+                       aspect='auto')
+        lo, hi = im.get_clim()
+        for yi in range(len(yv)):
+            for xi in range(len(xv)):
+                v = M[yi, xi]
+                if not np.isfinite(v):
+                    continue
+                if mode == 'delta':
+                    txt = ('ref' if (yi, xi) == grid['cells'].get(ref)
+                           else ('+' if v > 0 else '') + _fmt(v))
+                else:
+                    s = G['sd'][yi, xi] * scale
+                    txt = _fmt(v) + (f'\n±{_fmt(s)}' if np.isfinite(s) else '')
+                nn = G['n'][yi, xi]
+                if np.isfinite(nn) and nn < n_full:
+                    txt += f'\n(n={int(nn)})'
+                # dark text on light cells, light text on dark cells
+                rgba = im.cmap(im.norm(v))
+                lum = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+                ax.text(xi, yi, txt, ha='center', va='center', fontsize=6,
+                        color='k' if lum > 0.5 else 'w')
+        if ref in grid['cells']:
+            ry, rx = grid['cells'][ref]
+            ax.add_patch(Rectangle((rx - 0.5, ry - 0.5), 1, 1, fill=False,
+                                   ec='k', lw=1.5))
+        ax.set_xticks(range(len(xv)))
+        ax.set_xticklabels([f'{v:g}' for v in xv], fontsize=7)
+        ax.set_yticks(range(len(yv)))
+        ax.set_yticklabels([f'{v:g}' for v in yv], fontsize=7)
+        ax.set_xlabel(grid['x']['name'], fontsize=8)
+        ax.set_ylabel(grid['y']['name'], fontsize=8)
+        unit = ' (%)' if scale == 100 and '%' not in lab else ''
+        tag = {True: ' (↓ better)', False: ' (↑ better)'}.get(lower_better, '')
+        ax.set_title(('Δ ' if mode == 'delta' else '') + lab + unit + tag,
+                     fontsize=8)
+        cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03)
+        cb.ax.tick_params(labelsize=6)
+    for ax in list(axes.flat)[len(items):]:
+        ax.axis('off')
+    if mode == 'delta':
+        sup = (f'Paired difference vs {ref} (outlined), mean over seeds; '
+               'red = better (↑/↓ better panels) or higher (others)')
+    else:
+        sup = (f'Across-network mean ±SD (n={n_full} seeds per cell unless '
+               'marked); outlined = ' + ref)
+    fig.suptitle(sup, fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
+# =============================================================================
 # Run everything
 # =============================================================================
 
@@ -1116,6 +1299,11 @@ def make_all(df, man, out_dir, fmts=('svg', 'png'), ref=None):
         ('coverage/coverage', '', '', 'coverage'),
         ('coverage/n_visited', '', '', 'tiles visited')], st, ncols=2,
         suptitle='Occupancy (confound check)'), 'coverage_paired')
+    if man.get('grid'):
+        emit(plot_grid_heatmaps(full, man, mode='mean', ref=ref),
+             'grid_heatmaps')
+        emit(plot_grid_heatmaps(full, man, mode='delta', ref=ref),
+             'grid_heatmaps_delta')
     print(f'  wrote {len(written)} figure files to {out_dir}')
     return st, written
 
