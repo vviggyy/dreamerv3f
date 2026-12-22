@@ -6,7 +6,10 @@ __pycache__/
 MUJOCO_LOG.TXT
 ;
 logdir/
+/logdir
 logs/
 comparison/
 *.sh
 .claude/
+# Personal Claude Code backup (memory notes, settings, agents)
+claude_backup/
