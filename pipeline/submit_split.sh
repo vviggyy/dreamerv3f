@@ -28,6 +28,8 @@
 #   EVAL_REQ  default: --partition=day --qos=normal --gres=none --cpus-per-task=8 --time=24:00:00 (day max 24h)
 #   SUBMIT_DRY_RUN=1  print the sbatch commands instead of submitting
 #   AFTER_JOB=<id>    make the first listed phase wait on an already-submitted job
+#   DISK_CHECK=on|warn|off  pre-submit disk estimate vs free quota (default on =
+#                     abort if the worst-case peak won't fit; see estimate_resources.sh)
 #
 # GPU packing (train phase only; OFF by default):
 #   PACK=N            train N array tasks concurrently on ONE GPU under NVIDIA MPS
@@ -76,6 +78,15 @@ expand_array() {
 }
 ARRAY_SPEC="${ARRAY:-$(grep -m1 -oP '^#SBATCH --array=\K\S+' "$WRAPPER" || true)}"
 TASKS=(); [ "$IS_ARRAY" = true ] && TASKS=($(expand_array "$ARRAY_SPEC"))
+
+# Pre-submit disk/GPU-hour estimate vs free quota (pipeline/estimate_resources.sh).
+# Aborts if the worst-case peak does not fit; DISK_CHECK=warn submits anyway,
+# DISK_CHECK=off skips. In SUBMIT_DRY_RUN it only reports.
+NNETS=1; [ "$IS_ARRAY" = true ] && NNETS=${#TASKS[@]}
+if ! bash "$(dirname "$0")/estimate_resources.sh" "$WRAPPER" "$NNETS" "$PHASES"; then
+    if [ -n "${SUBMIT_DRY_RUN:-}" ]; then echo "(dry run: would abort here)"
+    else echo "submit_split: aborted by disk check (DISK_CHECK=warn to override)"; exit 3; fi
+fi
 
 submit() {  # submit <label> <script+args as one string> sbatch-opts...  -> sets $jid
     local label="$1" script="$2"; shift 2
