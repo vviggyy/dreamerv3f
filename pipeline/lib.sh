@@ -9,6 +9,8 @@
 # Submit-time overrides (env vars; pass via sbatch --export):
 #   FORCE_FROM=N      redo steps >= N        FORCE_FROM=all  redo every step
 #   FORCE_STEP="3 7"  redo only these steps  FORCE_TRAIN=true retrain even if ckpt exists
+#   ACCEPT_CKPT=true  accept any existing ckpt as finished training (default: only if it
+#                     reached TRAIN_MIN_FRAC=0.975 of the target steps, else resume)
 #   PIPELINE_PHASE=all|train|eval|analysis   run one phase and exit (default all):
 #     train=steps 1-2 (GPU)  eval=3,3b,3c (CPU-only)  analysis=4..12b (GPU).
 #     pipeline/submit_split.sh chains the three as dependent jobs.
@@ -368,10 +370,38 @@ fi
 # =====================================================================
 echo ""; echo "============================================================"
 echo "  STEP 1/13: TRAINING"; echo "============================================================"
+# A checkpoint alone does NOT mean training finished: a crashed run (quota, node
+# failure, requeue) leaves one behind too. Without a step-1 stamp, skip only if the
+# checkpoint reached TRAIN_MIN_FRAC of the target; otherwise resume from it (the
+# trainer loads ckpt/latest itself). Saves are periodic with none at the end, so
+# finished 1.1M nets sit at 1.077-1.098M -> 0.975 of target.
+# ACCEPT_CKPT=true: accept any checkpoint (e.g. deliberately shorter old nets).
+if [ -n "$ENV_STEPS" ]; then _TARGET_STEPS=$ENV_STEPS
+elif [ "$HALF_ENV_STEPS" = "True" ]; then _TARGET_STEPS=$(( CRAFTER_SMALL_DEFAULT_STEPS / 2 ))
+else _TARGET_STEPS=$CRAFTER_SMALL_DEFAULT_STEPS; fi
+ckpt_step() {  # env step stored in ckpt/latest
+    /gpfs/radev/home/vv266/.conda/envs/base311/bin/python -c \
+        'import pickle,sys; print(int(pickle.load(open(sys.argv[1],"rb"))))' \
+        "${LOGDIR}/ckpt/$(cat "${LOGDIR}/ckpt/latest")/step.pkl"
+}
+_TRAIN_COMPLETE=false; _CKPT_STEP=""
+if ! step_done 1 && [ -f "${LOGDIR}/ckpt/latest" ] && [ "${FORCE_TRAIN:-}" != "true" ]; then
+    if [ "${ACCEPT_CKPT:-}" = "true" ]; then
+        _TRAIN_COMPLETE=true
+    else
+        _CKPT_STEP=$(ckpt_step) || {
+            echo "ERROR: cannot read the step of ${LOGDIR}/ckpt/latest (ACCEPT_CKPT=true to use it anyway, FORCE_TRAIN=true to train)"; exit 1; }
+        if awk -v s="$_CKPT_STEP" -v t="$_TARGET_STEPS" -v f="${TRAIN_MIN_FRAC:-0.975}" 'BEGIN{exit !(s >= f*t)}'; then
+            _TRAIN_COMPLETE=true
+        else
+            echo "  [status] STEP 1 RESUME: checkpoint is at step $_CKPT_STEP of $_TARGET_STEPS -> continuing training"
+        fi
+    fi
+fi
 if step_done 1; then
     skip_note 1
-elif [ -f "${LOGDIR}/ckpt/latest" ] && [ "${FORCE_TRAIN:-}" != "true" ]; then
-    echo "  [status] STEP 1 AUTO-SKIP: checkpoint exists (${LOGDIR}/ckpt/latest). FORCE_TRAIN=true to retrain."
+elif [ "$_TRAIN_COMPLETE" = true ]; then
+    echo "  [status] STEP 1 AUTO-SKIP: checkpoint accepted (step ${_CKPT_STEP:-unchecked} of $_TARGET_STEPS). FORCE_TRAIN=true to retrain."
     mark_done 1
 else
     python dreamerv3/main.py \
